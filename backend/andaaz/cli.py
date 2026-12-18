@@ -101,3 +101,11 @@ def cmd_preflight() -> None:
     from scripts.preflight import main
 
     raise SystemExit(main(sys.argv[1:]))
+
+
+def cmd_serve() -> None:
+    """Run FastAPI server with uvicorn on :8000 (serving frontend/dist if built)."""
+    import uvicorn
+
+    load_settings()
+    uvicorn.run("andaaz.api.main:app", host="0.0.0.0", port=8000, reload=False)

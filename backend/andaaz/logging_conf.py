@@ -6,8 +6,9 @@ import json
 import logging
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -16,6 +17,22 @@ from typing import Any, Literal
 from andaaz.utils.correlation import get_job_id
 
 StageName = Literal["pipeline", "stt", "frames", "vision", "agent", "recipe"]
+
+_stage_listener_var: ContextVar[Callable[[str], None] | None] = ContextVar(
+    "stage_listener",
+    default=None,
+)
+
+
+@contextmanager
+def stage_listener_context(callback: Callable[[str], None]) -> Iterator[None]:
+    """Bind a callback notified whenever log_stage enters a pipeline stage."""
+    token = _stage_listener_var.set(callback)
+    try:
+        yield
+    finally:
+        _stage_listener_var.reset(token)
+
 
 _STANDARD_ATTRS = frozenset(
     {
@@ -131,6 +148,9 @@ def log_stage(
 ) -> Iterator[dict[str, Any]]:
     """Log stage start and end with elapsed duration_ms and collected metadata."""
     meta: dict[str, Any] = dict(initial_extra)
+    listener = _stage_listener_var.get()
+    if listener is not None and stage != "pipeline":
+        listener(stage)
     logger.info(
         f"{stage}_start",
         extra={"stage": stage, "provider": provider, "extra_data": meta or None},

@@ -29,6 +29,14 @@ class ConfigError(AndaazError):
     """Raised when configuration or startup credentials are invalid."""
 
 
+class InputError(AndaazError):
+    """Raised when caller input (e.g. uploaded file) fails validation."""
+
+
+class NotFoundError(AndaazError):
+    """Raised when a requested job or recipe resource does not exist."""
+
+
 class ProviderError(AndaazError):
     """Raised when an external or local provider fails."""
 

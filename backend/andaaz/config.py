@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     vision_max_workers: int = 4
     frame_interval_s: int = 8
     max_frames: int = 40
+    max_upload_mb: int = 200
 
     def uses_aws(self) -> bool:
         """Return True if any configured provider requires AWS."""

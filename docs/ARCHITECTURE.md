@@ -34,6 +34,8 @@
 | HTML renderer | `andaaz/render.py` | Self-contained `recipe.html` generator with uncertainty badges and providers banner |
 | Strands wrapper | `andaaz/agent_strands.py` | Isolated `strands-agents` + `BedrockModel` integration with transcript/visual/uncertainty tools |
 | Pipeline | `andaaz/pipeline.py` | Orchestrates extraction, storage, STT, vision, agent synthesis, fallback, and outputs |
+| API server | `andaaz/api/main.py` | FastAPI endpoints, upload validation, error mapping, and optional static UI mount |
+| API job store | `andaaz/api/jobs.py` | Thread-safe in-memory `JobStore` tracking job status, stage, recipe, and error |
 | CLI entrypoints | `andaaz/cli.py` | Cross-platform `uv run andaaz-*` commands for Windows PowerShell |
 | Provider protocols | `andaaz/providers/base.py` | `StorageProvider`, `STTProvider`, `VisionProvider`, `AgentProvider` Protocols |
 | Provider factory | `andaaz/providers/factory.py` | Env-driven selector for `local` vs `aws`/`s3`/`strands` implementations |
@@ -64,7 +66,14 @@ agent   = StrandsBedrockAgentProvider(...) if (cfg.agent_provider == "strands" a
 
 ## API routes
 
-*FastAPI routes will be added in Part 4 (`andaaz/api/main.py`).*
+| Method & Path | Purpose |
+|---|---|
+| `GET /api/health` | Returns `{"status": "ok", "providers": {...}}` |
+| `POST /api/process` | Validates multipart upload (`.mp4/.mov/.mkv/.webm/.wav`), queues background job, returns `{job_id}` |
+| `GET /api/jobs/{job_id}` | Returns `{job_id, status, stage, recipe?, error?}` (`queued\|running\|done\|failed`) |
+| `GET /api/recipes/{job_id}` | Returns validated `Recipe` JSON |
+| `GET /api/recipes/{job_id}/html` | Returns self-contained `recipe.html` |
+| `GET /` | Serves `frontend/dist` when built |
 
 ## Env var reference
 
@@ -76,7 +85,7 @@ All variables defined in `backend/.env.example`:
 - `TRANSCRIBE_MODE`, `TRANSCRIBE_LANGUAGE_OPTIONS`
 - `WHISPER_MODEL`, `WHISPER_DEVICE`, `DATA_DIR`, `OUT_DIR`
 - `LOG_LEVEL`, `LOG_FILE`, `LOG_MAX_BYTES`, `LOG_BACKUP_COUNT`
-- `VISION_MAX_WORKERS`, `FRAME_INTERVAL_S`, `MAX_FRAMES`
+- `VISION_MAX_WORKERS`, `FRAME_INTERVAL_S`, `MAX_FRAMES`, `MAX_UPLOAD_MB`
 
 ## Vague-term policy
 
@@ -92,6 +101,7 @@ All variables defined in `backend/.env.example`:
 | 2026-12-18 | Two-layer `DraftRecipe` -> `repair_uncertainties()` -> `Recipe` guard | LLM structured output should never crash a live demo on a missed `Uncertainty` | Validating `Recipe` directly inside Strands structured output |
 | 2026-12-18 | Use `imageio-ffmpeg` fallback in `utils/audio.py` | Works out of the box on Windows without requiring global `ffmpeg` install | Requiring manual system `ffmpeg` PATH setup |
 | 2026-12-18 | Explicit `load_dotenv(..., override=False)` in `config.py` | `pydantic-settings` alone does not populate `os.environ` for `boto3` | Relying solely on shell exports or `pydantic-settings` |
+| 2026-12-18 | In-memory `JobStore` + `stage_listener_context` in `logging_conf.py` | Live progress updates from pipeline stages without coupling pipeline to FastAPI | Polling log files from HTTP handlers |
 
 ## Known limitations
 

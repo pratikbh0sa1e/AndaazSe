@@ -1,0 +1,245 @@
+"""FastAPI application for Andaaz Se."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+
+from fastapi import BackgroundTasks, FastAPI, File, Request, Response, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from andaaz.api.jobs import JobRecord, JobStore
+from andaaz.config import REPO_ROOT, Settings, load_settings
+from andaaz.errors import ConfigError, InputError, NotFoundError, ProviderError
+from andaaz.logging_conf import get_logger, setup_logging, stage_listener_context
+from andaaz.pipeline import process
+from andaaz.render import render_recipe_html
+from andaaz.schemas import Recipe
+from andaaz.utils.correlation import get_job_id, job_context, new_job_id
+
+logger = get_logger("api.main")
+
+ALLOWED_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".wav"})
+UPLOAD_CHUNK_BYTES = 1_048_576  # 1 MB chunks to bound memory during upload validation
+_JOB_PATH_RE = re.compile(r"^/api/(?:jobs|recipes)/([a-zA-Z0-9_-]+)")
+
+ProcessCallable = Callable[[Path, Path, Settings], Recipe]
+
+
+class ProcessResponse(BaseModel):
+    """Immediate response returned by POST /api/process."""
+
+    job_id: str
+
+
+class HealthResponse(BaseModel):
+    """Health and active provider configuration response."""
+
+    status: str
+    providers: dict[str, str]
+
+
+def _default_process(video_path: Path, out_dir: Path, settings: Settings) -> Recipe:
+    return process(video_path=video_path, out_dir=out_dir, settings=settings)
+
+
+def _error_response(status_code: int, exc: Exception) -> JSONResponse:
+    job_id = get_job_id()
+    headers = {"X-Job-Id": job_id} if job_id else {}
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "error": {
+                "type": type(exc).__name__,
+                "message": str(exc),
+                "job_id": job_id,
+            }
+        },
+        headers=headers,
+    )
+
+
+async def _save_validated_upload(
+    file: UploadFile,
+    job_id: str,
+    settings: Settings,
+) -> Path:
+    """Validate extension and max upload size, writing to a generated server filename."""
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in ALLOWED_EXTENSIONS:
+        allowed = ", ".join(sorted(ALLOWED_EXTENSIONS))
+        raise InputError(f"Unsupported file type '{suffix or 'none'}'. Allowed: {allowed}")
+
+    uploads_dir = settings.data_dir / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    # Never trust client filenames on disk; bind upload path strictly to generated job_id.
+    target = uploads_dir / f"{job_id}{suffix}"
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    total_bytes = 0
+
+    try:
+        with target.open("wb") as handle:
+            while True:
+                chunk = await file.read(UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    raise InputError(
+                        f"Upload exceeds maximum allowed size of {settings.max_upload_mb} MB."
+                    )
+                handle.write(chunk)
+        if total_bytes == 0:
+            raise InputError("Uploaded file is empty.")
+    except Exception:
+        if target.exists():
+            target.unlink()
+        raise
+    finally:
+        await file.close()
+
+    return target
+
+
+def _run_job_in_background(
+    job_id: str,
+    video_path: Path,
+    settings: Settings,
+    store: JobStore,
+    process_fn: ProcessCallable,
+) -> None:
+    """Execute pipeline under job_context and update JobStore on stages, success, or failure."""
+    out_dir = settings.out_dir / job_id
+    with job_context(job_id):
+        with stage_listener_context(lambda stage: store.set_stage(job_id, stage)):
+            store.set_running(job_id)
+            try:
+                recipe = process_fn(video_path, out_dir, settings)
+                store.set_done(job_id, recipe)
+            except Exception as exc:
+                logger.error(
+                    "api_job_failed",
+                    extra={"extra_data": {"error": str(exc), "error_type": type(exc).__name__}},
+                )
+                store.set_failed(job_id, str(exc))
+
+
+def create_app(
+    settings: Settings | None = None,
+    process_fn: ProcessCallable | None = None,
+    dist_dir: Path | None = None,
+) -> FastAPI:
+    """Build and configure the FastAPI application."""
+    cfg = settings or load_settings()
+    setup_logging(
+        level=cfg.log_level,
+        log_file=cfg.log_file,
+        max_bytes=cfg.log_max_bytes,
+        backup_count=cfg.log_backup_count,
+    )
+    store = JobStore()
+    runner = process_fn or _default_process
+
+    app = FastAPI(title="Andaaz Se API", version="0.1.0")
+    app.state.job_store = store
+    app.state.settings = cfg
+
+    @app.middleware("http")
+    async def attach_job_context(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        match = _JOB_PATH_RE.match(request.url.path)
+        req_job_id = match.group(1) if match else new_job_id()
+        with job_context(req_job_id):
+            response = await call_next(request)
+            response.headers["X-Job-Id"] = get_job_id() or req_job_id
+            return response
+
+    @app.exception_handler(InputError)
+    async def handle_input_error(_: Request, exc: InputError) -> JSONResponse:
+        return _error_response(400, exc)
+
+    @app.exception_handler(NotFoundError)
+    async def handle_not_found_error(_: Request, exc: NotFoundError) -> JSONResponse:
+        return _error_response(404, exc)
+
+    @app.exception_handler(ProviderError)
+    async def handle_provider_error(_: Request, exc: ProviderError) -> JSONResponse:
+        return _error_response(502, exc)
+
+    @app.exception_handler(ConfigError)
+    async def handle_config_error(_: Request, exc: ConfigError) -> JSONResponse:
+        return _error_response(500, exc)
+
+    @app.get("/api/health", response_model=HealthResponse)
+    def health() -> HealthResponse:
+        return HealthResponse(
+            status="ok",
+            providers={
+                "stt": cfg.stt_provider,
+                "vision": cfg.vision_provider,
+                "llm": cfg.llm_provider,
+                "storage": cfg.storage_provider,
+                "agent": cfg.agent_provider,
+            },
+        )
+
+    @app.post("/api/process", response_model=ProcessResponse)
+    async def start_process(
+        background_tasks: BackgroundTasks,
+        file: UploadFile = File(...),  # noqa: B008
+    ) -> ProcessResponse:
+        job_id = get_job_id() or new_job_id()
+        video_path = await _save_validated_upload(file, job_id=job_id, settings=cfg)
+        store.create(job_id)
+        background_tasks.add_task(
+            _run_job_in_background,
+            job_id,
+            video_path,
+            cfg,
+            store,
+            runner,
+        )
+        return ProcessResponse(job_id=job_id)
+
+    @app.get("/api/jobs/{job_id}", response_model=JobRecord)
+    def get_job(job_id: str) -> JobRecord:
+        rec = store.get(job_id)
+        if rec is None:
+            raise NotFoundError(f"Job '{job_id}' was not found.")
+        return rec
+
+    @app.get("/api/recipes/{job_id}", response_model=Recipe)
+    def get_recipe_json(job_id: str) -> Recipe:
+        rec = store.get(job_id)
+        if rec is not None and rec.recipe is not None:
+            return rec.recipe
+        json_path = cfg.out_dir / job_id / "recipe.json"
+        if json_path.exists():
+            return Recipe.model_validate_json(json_path.read_text(encoding="utf-8"))
+        if rec is None:
+            raise NotFoundError(f"Recipe for job '{job_id}' was not found.")
+        raise InputError(f"Recipe for job '{job_id}' is not ready (status={rec.status}).")
+
+    @app.get("/api/recipes/{job_id}/html", response_class=HTMLResponse)
+    def get_recipe_html(job_id: str) -> HTMLResponse:
+        html_path = cfg.out_dir / job_id / "recipe.html"
+        if html_path.exists():
+            return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
+        rec = store.get(job_id)
+        if rec is not None and rec.recipe is not None:
+            return HTMLResponse(content=render_recipe_html(rec.recipe))
+        raise NotFoundError(f"HTML recipe for job '{job_id}' was not found.")
+
+    frontend_dist = dist_dir or (REPO_ROOT / "frontend" / "dist")
+    if frontend_dist.is_dir():
+        app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")
+
+    return app
+
+
+app = create_app()
