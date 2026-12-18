@@ -21,3 +21,9 @@ def test_english_and_idiomatic_phrases() -> None:
 def test_exact_quantities_not_flagged() -> None:
     assert find_vague_terms("500g grated red carrots and 2 tbsp ghee") == []
     assert not has_vague_terms("250 ml milk")
+
+
+def test_whisper_devanagari_regression_variants() -> None:
+    assert find_vague_terms("अब इसमें तोरे से ड्राई नट्स डालेंगे") == ["thoda"]
+    assert find_vague_terms("थोड़े से काजू और थोड़ी सी इलायची") == ["thoda"]
+    assert find_vague_terms("यह लगबबक 200 ग्राम है") == ["lagbhag"]

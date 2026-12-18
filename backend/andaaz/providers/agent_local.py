@@ -20,69 +20,62 @@ from andaaz.utils.vague import find_vague_terms
 logger = get_logger("providers.agent_local")
 
 _SENSORY_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\bjab tak\b[^.?!,]*?\bna ho(?:\s+jaye)?\b", re.IGNORECASE),
-    re.compile(r"\buntil\b[^.?!,]*", re.IGNORECASE),
+    re.compile(r"\bjab tak\b[^.?!।,]*?\bna ho(?:\s+jaye)?\b", re.IGNORECASE),
+    re.compile(r"जब तक[^.?!।]*"),
+    re.compile(r"\buntil\b[^.?!।,]*", re.IGNORECASE),
     re.compile(
         r"\b(?:gehre\s+laal|laal\s+rang|golden\s+brown|sunehra|ghee\s+chhod|"
         r"tel\s+chhod|khushboo|aroma|ubal|boil|thick|gaadha|soft|naram|"
-        r"garam|sizzle|shimmer)\b[^.?!,]*",
+        r"garam|sizzle|shimmer)\b[^.?!।,]*",
         re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:गहरे\s+लाल|लाल\s+लाल|सुनहरा|दरदरा(?:\s+पीस)?|बड़िया\s+सोफ्थ|बढ़िया\s+सॉफ्ट|सोफ्थ|सोफ्ट|सॉफ्ट|नरम|खुशबू)[^.?!।,]*"
     ),
 )
 
-_KNOWN_INGREDIENTS: tuple[str, ...] = (
-    "gajar",
-    "carrot",
-    "carrots",
-    "ghee",
-    "doodh",
-    "milk",
-    "cheeni",
-    "sugar",
-    "khoya",
-    "mawa",
-    "elaichi",
-    "cardamom",
-    "kaju",
-    "cashew",
-    "badam",
-    "almond",
-    "pista",
-    "kishmish",
-    "raisins",
-    "namak",
-    "salt",
-    "pani",
-    "water",
-    "tel",
-    "oil",
+_INGREDIENT_ALIASES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("gajar", "carrot", "carrots", "गाजर", "काजर"), "Gajar (carrots)"),
+    (("ghee", "घी"), "Ghee"),
+    (("doodh", "milk", "दूध", "दूड"), "Doodh (milk)"),
+    (("cheeni", "sugar", "चीनी"), "Cheeni (sugar)"),
+    (("mishri", "मिश्री", "मिष्री"), "Mishri (rock sugar)"),
+    (("paneer", "पनीर"), "Paneer"),
+    (("khoya", "mawa", "खोया", "मावा"), "Khoya / Mawa"),
+    (("elaichi", "cardamom", "इलायची"), "Elaichi (cardamom)"),
+    (("kaju", "cashew", "काजू", "काजु"), "Kaju (cashews)"),
+    (("badam", "almond", "बादाम", "बदाम"), "Badam (almonds)"),
+    (("pista", "पिस्ता"), "Pista (pistachios)"),
+    (("kishmish", "raisins", "किशमिश", "किस्मिस"), "Kishmish (raisins)"),
+    (("namak", "salt", "नमक"), "Namak (salt)"),
+    (("pani", "water", "पानी"), "Pani (water)"),
+    (("tel", "oil", "तेल"), "Tel (oil)"),
+)
+
+_TOOL_ALIASES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("kadhai", "kadai", "कड़ाही", "कढ़ाई"), "kadhai"),
+    (("pressure cooker", "cooker", "कुकर", "खुकर"), "pressure cooker"),
+    (("peeler", "पीलर"), "peeler"),
+    (("masher", "मैशर"), "masher"),
+    (("mixer", "मिक्सी", "मिकसी"), "mixer jar"),
+    (("pan", "पैन"), "pan"),
+    (("patila", "pot", "पतीला"), "pot"),
+    (("karchi", "spatula", "spoon", "कड़छी", "चम्मच"), "spoon"),
+    (("kaddukas", "grater", "कद्दूकस"), "grater"),
+    (("bowl", "कटोरा", "बाउल"), "bowl"),
 )
 
 _VAGUE_PHRASE_RE = re.compile(
     r"\b(?:thoda\s+sa|thodha\s+sa|thoda|thodha|andaza\s+se|andaja\s+se|andaaz\s+se|"
     r"andaza|andaja|kuchh|kuch|chutki\s+bhar|chutki|as\s+needed|jitna\s+chahiye|"
-    r"swad\s+anusar|swaad\s+anusar|aankh\s+se\s+dekh\s+ke)\b",
+    r"swad\s+anusar|swaad\s+anusar|aankh\s+se\s+dekh\s+ke|lagbhag)\b|"
+    r"(?:थोड़ा\s+सा|थोडा\s+सा|थोड़े\s+से|थोड़ी\s+सी|तोरे\s+से|अंदाज़ा\s+से|अंदाज़े\s+से|"
+    r"चुटकी\s+भर|स्वाद\s+अनुसार|लगभग|लगबबक|थोड़ा|थोड़े|थोड़ी|कुछ|चुटकी)",
     re.IGNORECASE,
 )
 _EXACT_QTY_RE = re.compile(
     r"\b\d+(?:\.\d+)?\s*(?:kg|g|gm|gms|grams|ml|l|cup|cups|tbsp|tsp|spoon|spoons)\b",
     re.IGNORECASE,
-)
-
-_KNOWN_TOOLS: tuple[str, ...] = (
-    "kadhai",
-    "kadai",
-    "pan",
-    "patila",
-    "pot",
-    "karchi",
-    "spatula",
-    "spoon",
-    "kaddukas",
-    "grater",
-    "bowl",
-    "pressure cooker",
-    "cooker",
 )
 
 
@@ -108,18 +101,20 @@ def group_segments_by_pause(
 def split_actions(text: str) -> list[str]:
     """Split a multi-sentence/multi-clause commentary into one action per step."""
     parts = [
-        p.strip() for p in re.split(r"(?<=[.?!])\s+|\s+(?:phir|fir|then)\s+", text) if p.strip()
+        p.strip()
+        for p in re.split(r"(?<=[.?!।])\s+|\s+(?:phir|fir|then|फिर|भीर)\s+", text)
+        if p.strip()
     ]
     return parts or [text.strip()]
 
 
 def extract_sensory_cues(text: str) -> list[str]:
-    """Extract Hinglish/English sensory cues from spoken commentary."""
+    """Extract Hinglish/Hindi/English sensory cues from spoken commentary."""
     cues: list[str] = []
     seen: set[str] = set()
     for pat in _SENSORY_PATTERNS:
         for match in pat.finditer(text):
-            phrase = match.group(0).strip(" ,.")
+            phrase = match.group(0).strip(" ,.।")
             key = phrase.lower()
             if phrase and key not in seen:
                 seen.add(key)
@@ -127,51 +122,54 @@ def extract_sensory_cues(text: str) -> list[str]:
     return cues
 
 
+def _contains_alias(lower_text: str, alias: str) -> bool:
+    if alias.isascii():
+        return re.search(rf"\b{re.escape(alias)}\b", lower_text) is not None
+    return alias in lower_text
+
+
 def extract_ingredients(segments: list[Segment]) -> list[Ingredient]:
     """Extract ingredients and preserve Dadi's original vague or exact quantity wording."""
     found: dict[str, Ingredient] = {}
     for seg in segments:
-        clauses = re.split(r"[,.;?!]+|\band\b|\baur\b", seg.text, flags=re.IGNORECASE)
+        clauses = re.split(r"[,.;?!।]+|\band\b|\baur\b|और", seg.text, flags=re.IGNORECASE)
         for clause in clauses:
             lower = clause.lower()
-            for item in _KNOWN_INGREDIENTS:
-                if not re.search(rf"\b{re.escape(item)}\b", lower):
+            for aliases, label in _INGREDIENT_ALIASES:
+                if label in found or not any(_contains_alias(lower, a) for a in aliases):
                     continue
                 vague_match = _VAGUE_PHRASE_RE.search(clause)
                 exact_match = _EXACT_QTY_RE.search(clause)
-                if vague_match:
-                    qty = vague_match.group(0).strip()
-                elif exact_match:
-                    qty = exact_match.group(0).strip()
-                else:
-                    qty = "as needed"
+                qty = (
+                    vague_match.group(0).strip()
+                    if vague_match
+                    else (exact_match.group(0).strip() if exact_match else "as needed")
+                )
+                uncertainties = [
+                    Uncertainty(term=t, interpretation=None, evidence=None, confidence="low")
+                    for t in find_vague_terms(qty)
+                ]
+                found[label] = Ingredient(item=label, qty=qty, uncertainties=uncertainties)
 
-                key = item.lower()
-                if key not in found:
-                    vague_terms = find_vague_terms(qty)
-                    uncertainties = [
-                        Uncertainty(
-                            term=t,
-                            interpretation=None,
-                            evidence=None,
-                            confidence="low",
-                        )
-                        for t in vague_terms
-                    ]
-                    found[key] = Ingredient(
-                        item=item.capitalize(),
-                        qty=qty,
-                        uncertainties=uncertainties,
-                    )
-    return list(found.values()) or [
-        Ingredient(item="Ingredients per spoken transcript", qty="andaza se")
+    if found:
+        return list(found.values())
+    return [
+        Ingredient(
+            item="Ingredients per spoken transcript",
+            qty="andaza se",
+            uncertainties=[Uncertainty(term="andaza", confidence="low")],
+        )
     ]
 
 
 def extract_tools(segments: list[Segment]) -> list[str]:
-    """Extract cooking tools mentioned in the transcript."""
+    """Extract cooking tools mentioned in the transcript (Roman or Devanagari)."""
     full_text = " ".join(s.text.lower() for s in segments)
-    tools = [t for t in _KNOWN_TOOLS if re.search(rf"\b{re.escape(t)}\b", full_text)]
+    tools = [
+        label
+        for aliases, label in _TOOL_ALIASES
+        if any(_contains_alias(full_text, a) for a in aliases)
+    ]
     return tools or ["kadhai"]
 
 
@@ -193,10 +191,8 @@ class LocalAgentProvider:
             steps: list[RecipeStep] = []
             step_num = 1
             for seg in grouped:
-                actions = split_actions(seg.text)
-                for action_text in actions:
+                for action_text in split_actions(seg.text):
                     cues = extract_sensory_cues(action_text)
-                    vague_terms = find_vague_terms(action_text)
                     uncertainties = [
                         Uncertainty(
                             term=term,
@@ -204,7 +200,7 @@ class LocalAgentProvider:
                             evidence=None,
                             confidence="low",
                         )
-                        for term in vague_terms
+                        for term in find_vague_terms(action_text)
                     ]
                     steps.append(
                         RecipeStep(
