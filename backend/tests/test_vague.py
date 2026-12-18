@@ -1,6 +1,6 @@
 """Tests for vague-term detection across Hinglish, English, and Devanagari."""
 
-from andaaz.utils.vague import find_vague_terms, has_vague_terms
+from andaaz.utils.vague import find_vague_matches, find_vague_terms, has_vague_terms
 
 
 def test_hinglish_variants() -> None:
@@ -23,7 +23,11 @@ def test_exact_quantities_not_flagged() -> None:
     assert not has_vague_terms("250 ml milk")
 
 
-def test_whisper_devanagari_regression_variants() -> None:
-    assert find_vague_terms("अब इसमें तोरे से ड्राई नट्स डालेंगे") == ["thoda"]
+def test_devanagari_general_variants_and_fuzzy_flag() -> None:
     assert find_vague_terms("थोड़े से काजू और थोड़ी सी इलायची") == ["thoda"]
-    assert find_vague_terms("यह लगबबक 200 ग्राम है") == ["lagbhag"]
+    assert find_vague_terms("यह लगभग 200 ग्राम है") == ["lagbhag"]
+    # Conservative fuzzy match flags 1-char ASR typos without hardcoding clip-specific garbage.
+    matches = find_vague_matches("यह लगबग 200 ग्राम है")
+    assert len(matches) == 1
+    assert matches[0].term == "lagbhag"
+    assert matches[0].fuzzy is True

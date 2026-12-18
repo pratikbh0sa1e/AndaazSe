@@ -42,10 +42,10 @@ def test_local_agent_extracts_cues_ingredients_and_preserves_vagueness() -> None
     assert len(recipe.steps) >= 3
     assert "kadhai" in recipe.tools
     ing_map = {i.item.lower(): i for i in recipe.ingredients}
-    assert ing_map["ghee"].qty == "thoda sa"
+    assert ing_map["ghee"].qty == "thoda"
     assert ing_map["gajar (carrots)"].qty == "1 kg"
-    assert ing_map["cheeni (sugar)"].qty == "andaza se"
-    assert ing_map["elaichi (cardamom)"].qty == "chutki bhar"
+    assert ing_map["cheeni (sugar)"].qty == "andaza"
+    assert ing_map["elaichi (cardamom)"].qty == "chutki"
 
     all_cues = [c for s in recipe.steps for c in s.cues]
     assert any("gehre laal" in c.lower() for c in all_cues)
@@ -57,13 +57,13 @@ def test_local_agent_extracts_cues_ingredients_and_preserves_vagueness() -> None
     assert "badge-low" in html
 
 
-def test_local_agent_devanagari_sample_regression() -> None:
+def test_local_agent_devanagari_clean_and_fuzzy_evidence() -> None:
     segments = [
         Segment(start=17.3, end=29.1, text="एक किलो लाल लाल गाजर लेकर पीलर की मदद से छिलके हटा लो।"),
-        Segment(start=42.5, end=59.5, text="खुकर के ढक्कन लगाके पका लो, गाजर बड़िया सोफ्थ हो जाती है।"),
-        Segment(start=59.5, end=73.1, text="मैशर से मैश करके पकाए जब तक की दूड सूखने ना लग जाए।"),
-        Segment(start=73.1, end=87.1, text="पनीर को मिकसी के जार में दरदरा पीस लो।"),
-        Segment(start=103.1, end=117.1, text="इसमें तोरे से काजु बदाम और किस्मिस डाल दो।"),
+        Segment(start=42.5, end=59.5, text="कुकर का ढक्कन लगाकर पका लो, गाजर सॉफ्ट हो जाती है।"),
+        Segment(start=59.5, end=73.1, text="मैशर से मैश करके पकाए जब तक की दूध सूखने ना लग जाए।"),
+        Segment(start=73.1, end=87.1, text="पनीर को मिक्सी के जार में दरदरा पीस लो।"),
+        Segment(start=103.1, end=117.1, text="इसमें थोड़े से काजू, बादाम और किशमिश और लगबग चीनी डाल दो।"),
     ]
     recipe = LocalAgentProvider().synthesize_recipe(
         segments=segments,
@@ -71,13 +71,13 @@ def test_local_agent_devanagari_sample_regression() -> None:
         job_id="reg01",
         providers={"stt": "local", "vision": "local", "agent": "local"},
     )
-    items = {i.item for i in recipe.ingredients}
-    assert "Gajar (carrots)" in items
-    assert "Doodh (milk)" in items
-    assert "Paneer" in items
-    assert "Kaju (cashews)" in items
-    assert "Badam (almonds)" in items
-    assert "Kishmish (raisins)" in items
+    ing_map = {i.item: i for i in recipe.ingredients}
+    assert "Gajar (carrots)" in ing_map
+    assert "Doodh (milk)" in ing_map
+    assert "Paneer" in ing_map
+    assert ing_map["Kaju (cashews)"].qty == "thoda"
+    assert ing_map["Cheeni (sugar)"].qty == "lagbhag"
+    assert ing_map["Cheeni (sugar)"].uncertainties[0].evidence == "transcript may be garbled"
     assert "pressure cooker" in recipe.tools
     assert "peeler" in recipe.tools
     assert "masher" in recipe.tools
@@ -85,7 +85,9 @@ def test_local_agent_devanagari_sample_regression() -> None:
     cues = [c for s in recipe.steps for c in s.cues]
     assert any("जब तक" in c for c in cues)
     assert any("दरदरा" in c for c in cues)
-    assert any(u.term == "thoda" for s in recipe.steps for u in s.uncertainties)
+    assert any(
+        u.evidence == "transcript may be garbled" for s in recipe.steps for u in s.uncertainties
+    )
 
 
 def test_local_vision_stub_reports_zero_confidence(tmp_path: Path) -> None:
