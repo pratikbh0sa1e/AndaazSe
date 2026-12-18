@@ -1,10 +1,8 @@
-"""Local lightweight vision provider (offline/fallback)."""
+"""Local stub vision provider (honest offline placeholder; no visual analysis)."""
 
 from __future__ import annotations
 
 from pathlib import Path
-
-from PIL import Image
 
 from andaaz.logging_conf import get_logger, log_stage
 from andaaz.providers.base import VisionResult
@@ -14,28 +12,30 @@ logger = get_logger("providers.vision_local")
 
 
 class LocalVisionProvider:
-    """Offline frame inspector producing basic VisualEvents from sampled images."""
+    """Honest offline stub returning placeholder events with no visual claims."""
 
     name = "local"
+    confidence = 0.0
 
     def analyze_frames(
         self,
         frames: list[tuple[float, Path]],
         job_id: str,
     ) -> VisionResult:
-        """Inspect sampled frames locally without calling external vision APIs."""
+        """Record sampled frame timestamps without performing visual analysis."""
         events: list[VisualEvent] = []
         with log_stage(logger, "vision", provider=self.name, frames=len(frames)) as meta:
             for ts, path in frames:
-                with Image.open(path) as img:
-                    w, h = img.size
                 events.append(
                     VisualEvent(
                         timestamp=ts,
-                        description=f"Captured cooking frame ({w}x{h}) at {ts:.1f}s",
+                        description=f"local stub at {ts:.1f}s (confidence=0.0, no visual analysis)",
                         frame_path=str(path),
-                        cues=["visual check (offline mode)"],
+                        ingredients_seen=[],
+                        actions=[],
+                        cues=[],
                     )
                 )
             meta["events"] = len(events)
+            meta["confidence"] = self.confidence
         return VisionResult(events=events, n_failed_frames=0)

@@ -30,6 +30,11 @@ def render_recipe_html(recipe: Recipe) -> str:
         f'<span class="prov-pill"><strong>{html.escape(k)}:</strong> {html.escape(v)}</span>'
         for k, v in recipe.providers.items()
     )
+    local_vision_banner = (
+        '<div class="local-notice">no visual analysis (local mode)</div>'
+        if recipe.providers.get("vision") == "local"
+        else ""
+    )
 
     ing_rows = []
     for ing in recipe.ingredients:
@@ -47,8 +52,10 @@ def render_recipe_html(recipe: Recipe) -> str:
             end_part = f" - {step.end:.1f}s" if step.end is not None else ""
             ts_label = f'<span class="ts">{step.start:.1f}s{end_part}</span>'
         spoken_html = (
-            '<blockquote class="spoken">'
-            f"Dadi: &ldquo;{html.escape(step.spoken)}&rdquo;</blockquote>"
+            '<details class="spoken-wrap">'
+            "<summary>Original speech (Dadi)</summary>"
+            f'<blockquote class="spoken">&ldquo;{html.escape(step.spoken)}&rdquo;</blockquote>'
+            "</details>"
             if step.spoken
             else ""
         )
@@ -90,6 +97,13 @@ def render_recipe_html(recipe: Recipe) -> str:
     display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 1.5rem;
     font-family: system-ui, sans-serif; font-size: 0.85rem;
   }}
+  .local-notice {{
+    background: #fef3c7; color: #92400e; border: 1px solid #fcd34d;
+    padding: 0.5rem 0.9rem; border-radius: 8px; margin-bottom: 1rem;
+    font-family: system-ui, sans-serif; font-size: 0.88rem; font-weight: 600;
+  }}
+  .spoken-wrap {{ margin: 0.45rem 0; font-family: system-ui, sans-serif; font-size: 0.85rem; }}
+  .spoken-wrap summary {{ cursor: pointer; color: var(--muted); }}
   .prov-pill {{
     background: rgba(255,255,255,0.12); padding: 0.2rem 0.55rem; border-radius: 999px;
   }}
@@ -139,6 +153,7 @@ def render_recipe_html(recipe: Recipe) -> str:
 <body>
 <div class="wrap">
   <div class="banner"><strong>Providers:</strong> {provider_pills}</div>
+  {local_vision_banner}
   <header>
     <h1>{html.escape(recipe.name)}</h1>
     <div class="sub">
