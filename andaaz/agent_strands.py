@@ -1,0 +1,231 @@
+"""Strands Agents SDK wrapper for recipe synthesis (all strands imports isolated here)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from strands import Agent, tool
+from strands.models import BedrockModel
+
+from andaaz.config import Settings
+from andaaz.errors import map_boto_error
+from andaaz.logging_conf import get_logger, log_stage
+from andaaz.schemas import (
+    DraftRecipe,
+    Recipe,
+    Segment,
+    Uncertainty,
+    VisualEvent,
+    repair_uncertainties,
+)
+from andaaz.utils.vague import find_vague_terms
+
+logger = get_logger("agent_strands")
+
+SYSTEM_PROMPT = """You are Andaaz Se, a culinary assistant preserving Dadi's Hinglish wisdom.
+Use the provided tools (`get_transcript`, `get_visual`, `flag_uncertainty`) to inspect the entire
+cooking timeline and synthesize a beginner-friendly recipe.
+
+Rules:
+1. Align speech segments and visual events by timestamp.
+2. Keep sensory cues (e.g. "jab tak gajar gehre laal na ho jaye", oil shimmer, steam) in `cues`.
+3. Keep `qty` in Dadi's original wording when a quantity is vague (e.g. "thoda sa", "andaza se").
+4. NEVER invent gram or ml measurements for vague terms unless supported by visual evidence;
+   if visual evidence supports an estimate, put it in `Uncertainty.interpretation` with
+   `confidence` <= "medium", and keep `qty` as Dadi's original phrase.
+5. Call `flag_uncertainty` for every vague term, citing the nearest visual evidence and timestamp.
+6. Write for a beginner in clean English while retaining meaningful Hinglish terms.
+7. Output one `RecipeStep` per distinct cooking action, including `spoken`, `start`, and `end`.
+"""
+
+
+def _truncate(value: object, max_len: int = 80) -> str:
+    text = str(value)
+    return text if len(text) <= max_len else f"{text[: max_len - 3]}..."
+
+
+@dataclass
+class AgentContext:
+    """Mutable tool context shared across a single Strands agent invocation."""
+
+    segments: list[Segment]
+    events: list[VisualEvent]
+    uncertainties: list[tuple[float | None, Uncertainty]] = field(default_factory=list)
+    tool_calls: int = 0
+
+
+def build_agent_tools(ctx: AgentContext) -> list[Any]:
+    """Create Strands tool functions bound to the given AgentContext."""
+
+    @tool
+    def get_transcript(start: float, end: float) -> list[dict[str, Any]]:
+        """Return transcript segments overlapping [start, end] seconds."""
+        ctx.tool_calls += 1
+        logger.info(
+            "agent_tool_call",
+            extra={
+                "stage": "agent",
+                "extra_data": {"tool": "get_transcript", "start": start, "end": end},
+            },
+        )
+        return [seg.model_dump() for seg in ctx.segments if seg.end >= start and seg.start <= end]
+
+    @tool
+    def get_visual(start: float, end: float) -> list[dict[str, Any]]:
+        """Return visual frame events within [start, end] seconds."""
+        ctx.tool_calls += 1
+        logger.info(
+            "agent_tool_call",
+            extra={
+                "stage": "agent",
+                "extra_data": {"tool": "get_visual", "start": start, "end": end},
+            },
+        )
+        return [ev.model_dump() for ev in ctx.events if start <= ev.timestamp <= end]
+
+    @tool
+    def flag_uncertainty(
+        term: str,
+        interpretation: str | None = None,
+        evidence: str | None = None,
+        confidence: Literal["low", "medium", "high"] = "low",
+        timestamp: float | None = None,
+    ) -> str:
+        """Record a vague culinary term with optional visual evidence and confidence."""
+        ctx.tool_calls += 1
+        logger.info(
+            "agent_tool_call",
+            extra={
+                "stage": "agent",
+                "extra_data": {
+                    "tool": "flag_uncertainty",
+                    "term": _truncate(term, 40),
+                    "interpretation": _truncate(interpretation, 60),
+                    "evidence": _truncate(evidence, 60),
+                    "confidence": confidence,
+                    "timestamp": timestamp,
+                },
+            },
+        )
+        uncertainty = Uncertainty(
+            term=term,
+            interpretation=interpretation,
+            evidence=evidence,
+            confidence=confidence,
+        )
+        ctx.uncertainties.append((timestamp, uncertainty))
+        return f"Recorded uncertainty for '{term}' (confidence={confidence})."
+
+    return [get_transcript, get_visual, flag_uncertainty]
+
+
+def merge_flagged_uncertainties(
+    draft: DraftRecipe,
+    flagged: list[tuple[float | None, Uncertainty]],
+) -> DraftRecipe:
+    """Merge tool-recorded uncertainties into matching RecipeSteps by timestamp or term."""
+    for ts, unc in flagged:
+        target_step = None
+        if ts is not None:
+            for step in draft.steps:
+                if step.start is not None and step.end is not None and step.start <= ts <= step.end:
+                    target_step = step
+                    break
+            if target_step is None and draft.steps:
+                numbered = [
+                    (abs((s.start or 0.0) - ts), s) for s in draft.steps if s.start is not None
+                ]
+                if numbered:
+                    numbered.sort(key=lambda pair: pair[0])
+                    target_step = numbered[0][1]
+
+        if target_step is None:
+            unc_terms = set(find_vague_terms(unc.term) or [unc.term.lower()])
+            for step in draft.steps:
+                step_terms = set(find_vague_terms(step.spoken))
+                if unc_terms & step_terms:
+                    target_step = step
+                    break
+
+        if target_step is not None:
+            existing = {u.term.lower() for u in target_step.uncertainties}
+            if unc.term.lower() not in existing:
+                target_step.uncertainties.append(unc)
+
+    return draft
+
+
+class StrandsBedrockAgentProvider:
+    """Recipe synthesis using Strands Agents SDK + Amazon Bedrock."""
+
+    name = "strands"
+
+    def __init__(self, settings: Settings, agent_factory: Any | None = None) -> None:
+        self.settings = settings
+        self._agent_factory = agent_factory
+
+    def _create_agent(self, ctx: AgentContext) -> Agent:
+        if self._agent_factory is not None:
+            return self._agent_factory(ctx, build_agent_tools(ctx))
+        model = BedrockModel(
+            region_name=self.settings.aws_region,
+            model_id=self.settings.bedrock_llm_model_id,
+            temperature=0.1,
+        )
+        return Agent(
+            model=model,
+            tools=build_agent_tools(ctx),
+            system_prompt=SYSTEM_PROMPT,
+            structured_output_model=DraftRecipe,
+        )
+
+    def synthesize_recipe(
+        self,
+        segments: list[Segment],
+        events: list[VisualEvent],
+        job_id: str,
+        providers: dict[str, str],
+    ) -> Recipe:
+        """Run Strands agent with structured DraftRecipe output, merge uncertainties, and repair."""
+        ctx = AgentContext(segments=segments, events=events)
+        max_ts = max(
+            [*(s.end for s in segments), *(e.timestamp for e in events), 60.0],
+        )
+
+        with log_stage(
+            logger,
+            "agent",
+            provider=self.name,
+            model_id=self.settings.bedrock_llm_model_id,
+        ) as meta:
+            agent = self._create_agent(ctx)
+            prompt = (
+                f"Synthesize a complete beginner-friendly recipe for job '{job_id}'. "
+                f"The video spans 0.0s to {max_ts:.1f}s with {len(segments)} transcript segments "
+                f"and {len(events)} visual events. Call `get_transcript` and `get_visual` to "
+                "inspect the full timeline, call `flag_uncertainty` for every vague quantity, "
+                "and return the structured recipe."
+            )
+            try:
+                result = agent(prompt)
+            except Exception as exc:
+                raise map_boto_error("bedrock", exc) from exc
+
+            draft = result.structured_output
+            if not isinstance(draft, DraftRecipe):
+                draft = DraftRecipe.model_validate(draft)
+
+            draft.job_id = job_id
+            draft.providers = providers
+            merge_flagged_uncertainties(draft, ctx.uncertainties)
+            recipe = repair_uncertainties(draft)
+
+            usage = getattr(getattr(result, "metrics", None), "accumulated_usage", None) or {}
+            meta["tool_calls"] = ctx.tool_calls
+            meta["input_tokens"] = usage.get("inputTokens", 0)
+            meta["output_tokens"] = usage.get("outputTokens", 0)
+            meta["uncertainties"] = sum(len(s.uncertainties) for s in recipe.steps) + sum(
+                len(i.uncertainties) for i in recipe.ingredients
+            )
+            return recipe

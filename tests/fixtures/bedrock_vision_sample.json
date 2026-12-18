@@ -1,0 +1,18 @@
+{
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "text": "```json\n{\n  \"description\": \"Dadi pours melted ghee into a heavy iron kadhai over medium flame\",\n  \"ingredients_seen\": [\"ghee\", \"grated red carrots\"],\n  \"actions\": [\"heating ghee\"],\n  \"cues\": [\"ghee shimmering lightly\", \"thin wisps of steam\"]\n}\n```"
+        }
+      ]
+    }
+  },
+  "stopReason": "end_turn",
+  "usage": {
+    "inputTokens": 412,
+    "outputTokens": 68,
+    "totalTokens": 480
+  }
+}

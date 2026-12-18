@@ -12,12 +12,10 @@ dependencies = [
     "pydantic-settings>=2.3.0",
     "tenacity>=8.3.0",
     "imageio-ffmpeg>=0.5.1",
+    "strands-agents==1.70.0",
 ]
 
 [project.optional-dependencies]
-agent = [
-    "strands-agents>=0.1.0",
-]
 local = [
     "faster-whisper>=1.0.0",
 ]
@@ -36,6 +34,14 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["andaaz"]
+
+[project.scripts]
+andaaz-test = "andaaz.cli:cmd_test"
+andaaz-lint = "andaaz.cli:cmd_lint"
+andaaz-tail-logs = "andaaz.cli:cmd_tail_logs"
+andaaz-pipeline = "andaaz.cli:cmd_pipeline"
+andaaz-demo-local = "andaaz.cli:cmd_demo_local"
+andaaz-demo-aws = "andaaz.cli:cmd_demo_aws"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

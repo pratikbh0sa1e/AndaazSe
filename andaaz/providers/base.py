@@ -7,7 +7,7 @@ from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
-from andaaz.schemas import Segment, VisualEvent
+from andaaz.schemas import Recipe, Segment, VisualEvent
 
 
 class VisionResult(BaseModel):
@@ -66,4 +66,21 @@ class VisionProvider(Protocol):
         job_id: str,
     ) -> VisionResult:
         """Analyze timestamped frames and return ordered VisualEvents + usage."""
+        ...
+
+
+@runtime_checkable
+class AgentProvider(Protocol):
+    """Recipe synthesis agent abstraction."""
+
+    name: str
+
+    def synthesize_recipe(
+        self,
+        segments: list[Segment],
+        events: list[VisualEvent],
+        job_id: str,
+        providers: dict[str, str],
+    ) -> Recipe:
+        """Synthesize a validated Recipe from transcript segments and visual events."""
         ...

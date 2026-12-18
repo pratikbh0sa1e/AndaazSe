@@ -1,0 +1,35 @@
+{
+  "jobName": "andaaz-sample001",
+  "accountId": "123456789012",
+  "status": "COMPLETED",
+  "results": {
+    "transcripts": [
+      {
+        "transcript": "Kadhai mein thoda sa ghee daal do. Jab ghee garam ho jaye toh gajar andaza se daal ke bhuno."
+      }
+    ],
+    "items": [
+      {"start_time": "0.10", "end_time": "0.45", "alternatives": [{"confidence": "0.98", "content": "Kadhai"}], "type": "pronunciation"},
+      {"start_time": "0.46", "end_time": "0.70", "alternatives": [{"confidence": "0.99", "content": "mein"}], "type": "pronunciation"},
+      {"start_time": "0.71", "end_time": "1.10", "alternatives": [{"confidence": "0.97", "content": "thoda"}], "type": "pronunciation"},
+      {"start_time": "1.11", "end_time": "1.30", "alternatives": [{"confidence": "0.99", "content": "sa"}], "type": "pronunciation"},
+      {"start_time": "1.31", "end_time": "1.70", "alternatives": [{"confidence": "0.96", "content": "ghee"}], "type": "pronunciation"},
+      {"start_time": "1.71", "end_time": "2.00", "alternatives": [{"confidence": "0.98", "content": "daal"}], "type": "pronunciation"},
+      {"start_time": "2.01", "end_time": "2.25", "alternatives": [{"confidence": "0.99", "content": "do"}], "type": "pronunciation"},
+      {"alternatives": [{"confidence": "0.0", "content": "."}], "type": "punctuation"},
+      {"start_time": "3.40", "end_time": "3.70", "alternatives": [{"confidence": "0.95", "content": "Jab"}], "type": "pronunciation"},
+      {"start_time": "3.71", "end_time": "4.05", "alternatives": [{"confidence": "0.96", "content": "ghee"}], "type": "pronunciation"},
+      {"start_time": "4.06", "end_time": "4.50", "alternatives": [{"confidence": "0.97", "content": "garam"}], "type": "pronunciation"},
+      {"start_time": "4.51", "end_time": "4.75", "alternatives": [{"confidence": "0.98", "content": "ho"}], "type": "pronunciation"},
+      {"start_time": "4.76", "end_time": "5.10", "alternatives": [{"confidence": "0.95", "content": "jaye"}], "type": "pronunciation"},
+      {"start_time": "5.11", "end_time": "5.40", "alternatives": [{"confidence": "0.94", "content": "toh"}], "type": "pronunciation"},
+      {"start_time": "5.41", "end_time": "5.90", "alternatives": [{"confidence": "0.97", "content": "gajar"}], "type": "pronunciation"},
+      {"start_time": "5.91", "end_time": "6.40", "alternatives": [{"confidence": "0.93", "content": "andaza"}], "type": "pronunciation"},
+      {"start_time": "6.41", "end_time": "6.60", "alternatives": [{"confidence": "0.98", "content": "se"}], "type": "pronunciation"},
+      {"start_time": "6.61", "end_time": "6.90", "alternatives": [{"confidence": "0.96", "content": "daal"}], "type": "pronunciation"},
+      {"start_time": "6.91", "end_time": "7.10", "alternatives": [{"confidence": "0.99", "content": "ke"}], "type": "pronunciation"},
+      {"start_time": "7.11", "end_time": "7.60", "alternatives": [{"confidence": "0.95", "content": "bhuno"}], "type": "pronunciation"},
+      {"alternatives": [{"confidence": "0.0", "content": "."}], "type": "punctuation"}
+    ]
+  }
+}

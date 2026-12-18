@@ -1,40 +1,42 @@
-"""Environment-driven factory for storage, STT, and vision providers."""
+"""Environment-driven factory for storage, STT, vision, and agent providers."""
 
 from __future__ import annotations
 
+from andaaz.agent_strands import StrandsBedrockAgentProvider
 from andaaz.config import Settings
-from andaaz.errors import ConfigError
-from andaaz.providers.base import StorageProvider, STTProvider, VisionProvider
+from andaaz.providers.agent_local import LocalAgentProvider
+from andaaz.providers.base import AgentProvider, StorageProvider, STTProvider, VisionProvider
+from andaaz.providers.storage_local import LocalStorageProvider
 from andaaz.providers.storage_s3 import S3StorageProvider
 from andaaz.providers.stt_aws import AWSTranscribeProvider
+from andaaz.providers.stt_local import LocalWhisperSTTProvider
 from andaaz.providers.vision_aws import AWSBedrockVisionProvider
+from andaaz.providers.vision_local import LocalVisionProvider
 
 
 def get_storage_provider(settings: Settings) -> StorageProvider:
     """Return the configured StorageProvider implementation."""
     if settings.storage_provider == "s3":
         return S3StorageProvider(bucket=settings.andaaz_bucket, region=settings.aws_region)
-    raise ConfigError(
-        f"Storage provider '{settings.storage_provider}' is not implemented yet "
-        "(local providers follow Phase 3)."
-    )
+    return LocalStorageProvider(base_dir=settings.data_dir)
 
 
 def get_stt_provider(settings: Settings, storage: StorageProvider) -> STTProvider:
     """Return the configured STTProvider implementation."""
     if settings.stt_provider == "aws":
         return AWSTranscribeProvider(settings=settings, storage=storage)
-    raise ConfigError(
-        f"STT provider '{settings.stt_provider}' is not implemented yet "
-        "(local providers follow Phase 3)."
-    )
+    return LocalWhisperSTTProvider(settings=settings)
 
 
 def get_vision_provider(settings: Settings) -> VisionProvider:
     """Return the configured VisionProvider implementation."""
     if settings.vision_provider == "aws":
         return AWSBedrockVisionProvider(settings=settings)
-    raise ConfigError(
-        f"Vision provider '{settings.vision_provider}' is not implemented yet "
-        "(local providers follow Phase 3)."
-    )
+    return LocalVisionProvider()
+
+
+def get_agent_provider(settings: Settings) -> AgentProvider:
+    """Return the configured AgentProvider implementation."""
+    if settings.agent_provider == "strands" and settings.llm_provider == "bedrock":
+        return StrandsBedrockAgentProvider(settings=settings)
+    return LocalAgentProvider()
