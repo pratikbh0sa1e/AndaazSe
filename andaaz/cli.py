@@ -82,3 +82,10 @@ def cmd_demo_aws() -> None:
             settings=settings,
         )
     print(f"AWS demo complete: out/aws-demo/recipe.html (job={recipe.job_id})")
+
+
+def cmd_preflight() -> None:
+    """Run AWS preflight checks (requires --i-want-aws)."""
+    from scripts.preflight import main
+
+    raise SystemExit(main(sys.argv[1:]))

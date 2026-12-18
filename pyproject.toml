@@ -42,6 +42,7 @@ andaaz-tail-logs = "andaaz.cli:cmd_tail_logs"
 andaaz-pipeline = "andaaz.cli:cmd_pipeline"
 andaaz-demo-local = "andaaz.cli:cmd_demo_local"
 andaaz-demo-aws = "andaaz.cli:cmd_demo_aws"
+andaaz-preflight = "andaaz.cli:cmd_preflight"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
