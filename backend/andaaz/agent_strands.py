@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal  # Any: wraps untyped Strands tool decorators & test agent factory
 
 from strands import Agent, tool
 from strands.models import BedrockModel
@@ -14,6 +14,7 @@ from andaaz.logging_conf import get_logger, log_stage
 from andaaz.schemas import (
     DraftRecipe,
     Recipe,
+    RecipeStep,
     Segment,
     Uncertainty,
     VisualEvent,
@@ -120,39 +121,49 @@ def build_agent_tools(ctx: AgentContext) -> list[Any]:
     return [get_transcript, get_visual, flag_uncertainty]
 
 
+def _find_target_step(
+    steps: list[RecipeStep],
+    timestamp: float | None,
+    uncertainty: Uncertainty,
+) -> RecipeStep | None:
+    """Locate the step matching a flagged uncertainty by timestamp span or spoken term."""
+    if timestamp is not None:
+        for step in steps:
+            if (
+                step.start is not None
+                and step.end is not None
+                and step.start <= timestamp <= step.end
+            ):
+                return step
+
+    unc_terms = set(find_vague_terms(uncertainty.term) or [uncertainty.term.lower()])
+    for step in steps:
+        if unc_terms & set(find_vague_terms(step.spoken)):
+            return step
+
+    if timestamp is not None:
+        distance_step_pairs = [
+            (abs((step.start or 0.0) - timestamp), step) for step in steps if step.start is not None
+        ]
+        if distance_step_pairs:
+            distance_step_pairs.sort(key=lambda pair: pair[0])
+            return distance_step_pairs[0][1]
+
+    return None
+
+
 def merge_flagged_uncertainties(
     draft: DraftRecipe,
     flagged: list[tuple[float | None, Uncertainty]],
 ) -> DraftRecipe:
-    """Merge tool-recorded uncertainties into matching RecipeSteps by timestamp or term."""
-    for ts, unc in flagged:
-        target_step = None
-        if ts is not None:
-            for step in draft.steps:
-                if step.start is not None and step.end is not None and step.start <= ts <= step.end:
-                    target_step = step
-                    break
-            if target_step is None and draft.steps:
-                numbered = [
-                    (abs((s.start or 0.0) - ts), s) for s in draft.steps if s.start is not None
-                ]
-                if numbered:
-                    numbered.sort(key=lambda pair: pair[0])
-                    target_step = numbered[0][1]
-
+    """Merge tool-recorded uncertainties into matching RecipeSteps without duplicates."""
+    for timestamp, uncertainty in flagged:
+        target_step = _find_target_step(draft.steps, timestamp, uncertainty)
         if target_step is None:
-            unc_terms = set(find_vague_terms(unc.term) or [unc.term.lower()])
-            for step in draft.steps:
-                step_terms = set(find_vague_terms(step.spoken))
-                if unc_terms & step_terms:
-                    target_step = step
-                    break
-
-        if target_step is not None:
-            existing = {u.term.lower() for u in target_step.uncertainties}
-            if unc.term.lower() not in existing:
-                target_step.uncertainties.append(unc)
-
+            continue
+        existing = {u.term.lower() for u in target_step.uncertainties}
+        if uncertainty.term.lower() not in existing:
+            target_step.uncertainties.append(uncertainty)
     return draft
 
 
@@ -165,7 +176,7 @@ class StrandsBedrockAgentProvider:
         self.settings = settings
         self._agent_factory = agent_factory
 
-    def _create_agent(self, ctx: AgentContext) -> Agent:
+    def _create_agent(self, ctx: AgentContext) -> Any:
         if self._agent_factory is not None:
             return self._agent_factory(ctx, build_agent_tools(ctx))
         model = BedrockModel(
@@ -189,9 +200,7 @@ class StrandsBedrockAgentProvider:
     ) -> Recipe:
         """Run Strands agent with structured DraftRecipe output, merge uncertainties, and repair."""
         ctx = AgentContext(segments=segments, events=events)
-        max_ts = max(
-            [*(s.end for s in segments), *(e.timestamp for e in events), 60.0],
-        )
+        max_ts = max([*(s.end for s in segments), *(e.timestamp for e in events), 60.0])
 
         with log_stage(
             logger,
@@ -212,10 +221,12 @@ class StrandsBedrockAgentProvider:
             except Exception as exc:
                 raise map_boto_error("bedrock", exc) from exc
 
-            draft = result.structured_output
-            if not isinstance(draft, DraftRecipe):
-                draft = DraftRecipe.model_validate(draft)
-
+            raw_output = result.structured_output
+            draft = (
+                raw_output
+                if isinstance(raw_output, DraftRecipe)
+                else DraftRecipe.model_validate(raw_output)
+            )
             draft.job_id = job_id
             draft.providers = providers
             merge_flagged_uncertainties(draft, ctx.uncertainties)
@@ -225,7 +236,5 @@ class StrandsBedrockAgentProvider:
             meta["tool_calls"] = ctx.tool_calls
             meta["input_tokens"] = usage.get("inputTokens", 0)
             meta["output_tokens"] = usage.get("outputTokens", 0)
-            meta["uncertainties"] = sum(len(s.uncertainties) for s in recipe.steps) + sum(
-                len(i.uncertainties) for i in recipe.ingredients
-            )
+            meta["uncertainties"] = recipe.uncertainty_count
             return recipe

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any  # Any: accepts optional injected/stubbed boto3 bedrock-runtime client
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -20,6 +20,8 @@ from andaaz.utils.correlation import submit_with_context
 
 logger = get_logger("providers.vision_aws")
 
+# Why: Only transient Bedrock throttling/timeout errors should retry; bad credentials or
+# invalid inference-profile IDs (e.g. bare ID vs apac./us. profile) must fail immediately.
 _RETRYABLE_BEDROCK_CODES = frozenset(
     {
         "ThrottlingException",
@@ -118,18 +120,57 @@ class AWSBedrockVisionProvider:
         text, in_tok, out_tok = self._converse_frame(image_bytes, timestamp)
         return _parse_vision_json(text, timestamp, frame_path), in_tok, out_tok
 
-    def analyze_frames(
+    def _collect_futures(
         self,
         frames: list[tuple[float, Path]],
-        job_id: str,
-    ) -> VisionResult:
-        """Analyze frames in parallel and return timestamp-ordered VisualEvents."""
+        futures: list[Future[tuple[VisualEvent, int, int]]],
+    ) -> tuple[list[VisualEvent], int, int, int]:
         events: list[VisualEvent] = []
         n_failed = 0
         total_in = 0
         total_out = 0
-        bedrock_calls = 0
+        for (ts, path), fut in zip(frames, futures, strict=True):
+            try:
+                event, in_tok, out_tok = fut.result()
+                events.append(event)
+                total_in += in_tok
+                total_out += out_tok
+            except ProviderError as exc:
+                # Systematic failures (e.g. AccessDenied) abort the run; single-frame errors skip.
+                if exc.code in _SYSTEMATIC_CODES:
+                    raise
+                n_failed += 1
+                logger.error(
+                    "vision_frame_failed",
+                    extra={
+                        "stage": "vision",
+                        "provider": self.name,
+                        "extra_data": {"timestamp": ts, "frame_path": str(path), "code": exc.code},
+                    },
+                )
+            except Exception as exc:
+                n_failed += 1
+                logger.error(
+                    "vision_frame_failed",
+                    extra={
+                        "stage": "vision",
+                        "provider": self.name,
+                        "extra_data": {
+                            "timestamp": ts,
+                            "frame_path": str(path),
+                            "error": type(exc).__name__,
+                        },
+                    },
+                )
+        events.sort(key=lambda ev: ev.timestamp)
+        return events, n_failed, total_in, total_out
 
+    def analyze_frames(
+        self,
+        frames: list[tuple[float, Path]],
+        job_id: str,  # noqa: ARG002 - satisfies VisionProvider protocol
+    ) -> VisionResult:
+        """Analyze frames in parallel and return timestamp-ordered VisualEvents."""
         with log_stage(
             logger,
             "vision",
@@ -141,48 +182,11 @@ class AWSBedrockVisionProvider:
                 futures = [
                     submit_with_context(pool, self._analyze_one, ts, path) for ts, path in frames
                 ]
-                for (ts, path), fut in zip(frames, futures, strict=True):
-                    bedrock_calls += 1
-                    try:
-                        event, in_tok, out_tok = fut.result()
-                        events.append(event)
-                        total_in += in_tok
-                        total_out += out_tok
-                    except ProviderError as exc:
-                        if exc.code in _SYSTEMATIC_CODES:
-                            raise
-                        n_failed += 1
-                        logger.error(
-                            "vision_frame_failed",
-                            extra={
-                                "stage": "vision",
-                                "provider": self.name,
-                                "extra_data": {
-                                    "timestamp": ts,
-                                    "frame_path": str(path),
-                                    "code": exc.code,
-                                },
-                            },
-                        )
-                    except Exception as exc:
-                        n_failed += 1
-                        logger.error(
-                            "vision_frame_failed",
-                            extra={
-                                "stage": "vision",
-                                "provider": self.name,
-                                "extra_data": {
-                                    "timestamp": ts,
-                                    "frame_path": str(path),
-                                    "error": type(exc).__name__,
-                                },
-                            },
-                        )
+                events, n_failed, total_in, total_out = self._collect_futures(frames, futures)
 
-            events.sort(key=lambda e: e.timestamp)
             meta["events"] = len(events)
             meta["n_failed_frames"] = n_failed
-            meta["bedrock_calls"] = bedrock_calls
+            meta["bedrock_calls"] = len(frames)
             meta["input_tokens"] = total_in
             meta["output_tokens"] = total_out
 

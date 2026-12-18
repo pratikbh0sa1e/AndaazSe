@@ -28,7 +28,7 @@ class LocalStorageProvider:
         self,
         data: bytes,
         key: str,
-        content_type: str = "application/octet-stream",
+        content_type: str = "application/octet-stream",  # noqa: ARG002 - StorageProvider signature
     ) -> str:
         target = self._target(key)
         target.write_bytes(data)

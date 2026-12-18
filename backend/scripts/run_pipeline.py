@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 
 from andaaz.config import load_settings
-from andaaz.logging_conf import setup_logging
+from andaaz.logging_conf import configure_logging
 from andaaz.pipeline import process
 from andaaz.utils.correlation import job_context
 
@@ -26,12 +26,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     settings = load_settings()
-    setup_logging(
-        level=settings.log_level,
-        log_file=settings.log_file,
-        max_bytes=settings.log_max_bytes,
-        backup_count=settings.log_backup_count,
-    )
+    configure_logging(settings)
 
     with job_context() as job_id:
         out_dir = args.out or (settings.out_dir / job_id)

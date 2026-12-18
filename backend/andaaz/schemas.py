@@ -85,8 +85,26 @@ class RecipeStep(BaseModel):
     uncertainties: list[Uncertainty] = Field(default_factory=list)
 
 
+def _covered_terms(uncertainties: list[Uncertainty]) -> set[str]:
+    return {
+        term.lower() for unc in uncertainties for term in (find_vague_terms(unc.term) or [unc.term])
+    }
+
+
+def _missing_vague_terms(text: str, uncertainties: list[Uncertainty]) -> list[str]:
+    vague_terms = find_vague_terms(text)
+    if not vague_terms:
+        return []
+    covered = _covered_terms(uncertainties)
+    return [term for term in vague_terms if term.lower() not in covered]
+
+
 class DraftRecipe(BaseModel):
-    """Unvalidated recipe schema used as LLM structured output before auto-repair."""
+    """Unvalidated recipe schema used as LLM structured output before auto-repair.
+
+    Why: Using DraftRecipe for LLM structured output lets repair_uncertainties() patch any
+    forgotten Uncertainty fields without crashing a demo, while Recipe enforces strict coverage.
+    """
 
     name: str
     servings: str | None = None
@@ -98,6 +116,13 @@ class DraftRecipe(BaseModel):
     providers: dict[str, str] = Field(default_factory=dict)
     job_id: str = ""
 
+    @property
+    def uncertainty_count(self) -> int:
+        """Return total number of uncertainty flags across steps and ingredients."""
+        return sum(len(s.uncertainties) for s in self.steps) + sum(
+            len(i.uncertainties) for i in self.ingredients
+        )
+
 
 class Recipe(DraftRecipe):
     """Validated recipe contract enforcing uncertainty coverage for all vague terms."""
@@ -105,13 +130,7 @@ class Recipe(DraftRecipe):
     @model_validator(mode="after")
     def _validate_vague_coverage(self) -> Recipe:
         for idx, ing in enumerate(self.ingredients):
-            vague_terms = find_vague_terms(ing.qty)
-            if not vague_terms:
-                continue
-            covered = {
-                t.lower() for u in ing.uncertainties for t in find_vague_terms(u.term) or [u.term]
-            }
-            missing = [term for term in vague_terms if term.lower() not in covered]
+            missing = _missing_vague_terms(ing.qty, ing.uncertainties)
             if missing:
                 raise ValueError(
                     f"Ingredient {idx} ('{ing.item}', qty='{ing.qty}') is missing Uncertainty "
@@ -119,13 +138,7 @@ class Recipe(DraftRecipe):
                 )
 
         for step in self.steps:
-            vague_terms = find_vague_terms(step.spoken)
-            if not vague_terms:
-                continue
-            covered = {
-                t.lower() for u in step.uncertainties for t in find_vague_terms(u.term) or [u.term]
-            }
-            missing = [term for term in vague_terms if term.lower() not in covered]
+            missing = _missing_vague_terms(step.spoken, step.uncertainties)
             if missing:
                 raise ValueError(
                     f"Step {step.step_number} (spoken='{step.spoken}') is missing Uncertainty "
@@ -135,59 +148,39 @@ class Recipe(DraftRecipe):
         return self
 
 
+def _fill_missing_uncertainties(
+    text: str,
+    uncertainties: list[Uncertainty],
+    target: str,
+    extra_meta: dict[str, object],
+) -> int:
+    repaired = 0
+    for term in _missing_vague_terms(text, uncertainties):
+        uncertainties.append(
+            Uncertainty(term=term, interpretation=None, evidence=None, confidence="low")
+        )
+        repaired += 1
+        logger.warning(
+            "uncertainty_autorepaired",
+            extra={"extra_data": {"target": target, "term": term, **extra_meta}},
+        )
+    return repaired
+
+
 def repair_uncertainties(draft: DraftRecipe) -> Recipe:
     """Ensure every vague term in ingredients/steps has an Uncertainty, then validate."""
     repaired_count = 0
-
     for ing in draft.ingredients:
-        vague_terms = find_vague_terms(ing.qty)
-        covered = {
-            t.lower() for u in ing.uncertainties for t in find_vague_terms(u.term) or [u.term]
-        }
-        for term in vague_terms:
-            if term.lower() not in covered:
-                ing.uncertainties.append(
-                    Uncertainty(
-                        term=term,
-                        interpretation=None,
-                        evidence=None,
-                        confidence="low",
-                    )
-                )
-                covered.add(term.lower())
-                repaired_count += 1
-                logger.warning(
-                    "uncertainty_autorepaired",
-                    extra={"extra_data": {"target": "ingredient", "item": ing.item, "term": term}},
-                )
-
+        repaired_count += _fill_missing_uncertainties(
+            ing.qty, ing.uncertainties, target="ingredient", extra_meta={"item": ing.item}
+        )
     for step in draft.steps:
-        vague_terms = find_vague_terms(step.spoken)
-        covered = {
-            t.lower() for u in step.uncertainties for t in find_vague_terms(u.term) or [u.term]
-        }
-        for term in vague_terms:
-            if term.lower() not in covered:
-                step.uncertainties.append(
-                    Uncertainty(
-                        term=term,
-                        interpretation=None,
-                        evidence=None,
-                        confidence="low",
-                    )
-                )
-                covered.add(term.lower())
-                repaired_count += 1
-                logger.warning(
-                    "uncertainty_autorepaired",
-                    extra={
-                        "extra_data": {
-                            "target": "step",
-                            "step_number": step.step_number,
-                            "term": term,
-                        }
-                    },
-                )
+        repaired_count += _fill_missing_uncertainties(
+            step.spoken,
+            step.uncertainties,
+            target="step",
+            extra_meta={"step_number": step.step_number},
+        )
 
     if repaired_count:
         logger.info(

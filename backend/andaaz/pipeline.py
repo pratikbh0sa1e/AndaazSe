@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
 
@@ -10,7 +11,13 @@ from andaaz.config import Settings, load_settings, validate_startup
 from andaaz.errors import ConfigError, ProviderError
 from andaaz.logging_conf import get_logger, log_stage
 from andaaz.providers.agent_local import LocalAgentProvider
-from andaaz.providers.base import AgentProvider, StorageProvider, STTProvider, VisionProvider
+from andaaz.providers.base import (
+    AgentProvider,
+    StorageProvider,
+    STTProvider,
+    VisionProvider,
+    VisionResult,
+)
 from andaaz.providers.factory import (
     get_agent_provider,
     get_storage_provider,
@@ -21,7 +28,7 @@ from andaaz.providers.storage_local import LocalStorageProvider
 from andaaz.providers.stt_local import LocalWhisperSTTProvider
 from andaaz.providers.vision_local import LocalVisionProvider
 from andaaz.render import write_recipe_html
-from andaaz.schemas import Recipe
+from andaaz.schemas import Recipe, Segment
 from andaaz.utils.audio import extract_audio
 from andaaz.utils.correlation import get_job_id, job_context
 from andaaz.utils.frames import extract_frames
@@ -29,6 +36,15 @@ from andaaz.utils.frames import extract_frames
 logger = get_logger("pipeline")
 
 T = TypeVar("T")
+
+
+@dataclass
+class _ResolvedProviders:
+    storage: StorageProvider
+    stt: STTProvider
+    vision: VisionProvider
+    agent: AgentProvider
+    labels: dict[str, str]
 
 
 def _with_fallback(
@@ -57,47 +73,20 @@ def _with_fallback(
         return fallback_fn()
 
 
-def process(
-    video_path: Path,
-    out_dir: Path | None = None,
-    settings: Settings | None = None,
-    storage: StorageProvider | None = None,
-    stt: STTProvider | None = None,
-    vision: VisionProvider | None = None,
-    agent: AgentProvider | None = None,
-) -> Recipe:
-    """Process a cooking video into recipe.json and recipe.html, returning the validated Recipe."""
-    cfg = settings or load_settings()
-
-    active_job = get_job_id()
-    if active_job is None:
-        with job_context() as new_id:
-            return (
-                process(
-                    video_path=video_path,
-                    out_dir=out_dir,
-                    settings=cfg,
-                    storage=storage,
-                    stt=stt,
-                    vision=vision,
-                    agent=agent,
-                )
-                if new_id
-                else Recipe(name="")
-            )  # pragma: no cover
-
-    job_id = active_job
-    target_dir = out_dir or (cfg.out_dir / job_id)
-    target_dir.mkdir(parents=True, exist_ok=True)
-
-    providers: dict[str, str] = {
+def _resolve_providers(
+    cfg: Settings,
+    storage: StorageProvider | None,
+    stt: STTProvider | None,
+    vision: VisionProvider | None,
+    agent: AgentProvider | None,
+) -> _ResolvedProviders:
+    labels: dict[str, str] = {
         "stt": stt.name if stt else cfg.stt_provider,
         "vision": vision.name if vision else cfg.vision_provider,
         "llm": cfg.llm_provider,
         "storage": storage.name if storage else cfg.storage_provider,
         "agent": agent.name if agent else cfg.agent_provider,
     }
-
     if storage is None or stt is None or vision is None or agent is None:
         try:
             validate_startup(cfg)
@@ -105,7 +94,7 @@ def process(
             if not cfg.allow_fallback:
                 raise
             logger.warning("startup_aws_failed_falling_back_to_local")
-            providers.update(
+            labels.update(
                 {
                     "stt": "local",
                     "vision": "local",
@@ -120,105 +109,188 @@ def process(
             vision = vision or LocalVisionProvider()
             agent = agent or LocalAgentProvider()
 
-    storage_impl = storage or get_storage_provider(cfg)
-    stt_impl = stt or get_stt_provider(cfg, storage=storage_impl)
-    vision_impl = vision or get_vision_provider(cfg)
-    agent_impl = agent or get_agent_provider(cfg)
+    return _ResolvedProviders(
+        storage=storage or get_storage_provider(cfg),
+        stt=stt or get_stt_provider(cfg, storage=storage or get_storage_provider(cfg)),
+        vision=vision or get_vision_provider(cfg),
+        agent=agent or get_agent_provider(cfg),
+        labels=labels,
+    )
+
+
+def sample_frames(
+    video_path: Path,
+    out_dir: Path,
+    cfg: Settings,
+    resolved: _ResolvedProviders,
+    job_id: str,
+) -> list[tuple[float, Path]]:
+    """Sample frames from the video and upload each JPEG to the configured storage."""
+    frames = extract_frames(
+        video_path,
+        out_dir,
+        interval_s=cfg.frame_interval_s,
+        max_frames=cfg.max_frames,
+    )
+    for idx, (_, frame_path) in enumerate(frames, start=1):
+        key = f"jobs/{job_id}/frames/{idx:04d}.jpg"
+
+        def upload_primary(fp: Path = frame_path, k: str = key) -> str:
+            return resolved.storage.upload_file(fp, key=k)
+
+        def upload_fallback(fp: Path = frame_path, k: str = key) -> str:
+            return LocalStorageProvider(cfg.data_dir).upload_file(fp, key=k)
+
+        _with_fallback(
+            cfg.allow_fallback,
+            "frames",
+            upload_primary,
+            upload_fallback,
+            resolved.labels,
+            "storage",
+        )
+    return frames
+
+
+def transcribe(
+    audio_path: Path,
+    cfg: Settings,
+    resolved: _ResolvedProviders,
+    job_id: str,
+) -> list[Segment]:
+    """Transcribe extracted audio with optional fallback to local Whisper."""
+    return _with_fallback(
+        cfg.allow_fallback,
+        "stt",
+        lambda: resolved.stt.transcribe(audio_path, job_id=job_id),
+        lambda: LocalWhisperSTTProvider(cfg).transcribe(audio_path, job_id=job_id),
+        resolved.labels,
+        "stt",
+    )
+
+
+def describe_frames(
+    frames: list[tuple[float, Path]],
+    cfg: Settings,
+    resolved: _ResolvedProviders,
+    job_id: str,
+) -> VisionResult:
+    """Analyze sampled video frames with optional fallback to local vision stub."""
+    return _with_fallback(
+        cfg.allow_fallback,
+        "vision",
+        lambda: resolved.vision.analyze_frames(frames, job_id=job_id),
+        lambda: LocalVisionProvider().analyze_frames(frames, job_id=job_id),
+        resolved.labels,
+        "vision",
+    )
+
+
+def build_recipe(
+    segments: list[Segment],
+    vision_result: VisionResult,
+    cfg: Settings,
+    resolved: _ResolvedProviders,
+    job_id: str,
+) -> Recipe:
+    """Synthesize a validated Recipe from transcript segments and visual events."""
+    return _with_fallback(
+        cfg.allow_fallback,
+        "agent",
+        lambda: resolved.agent.synthesize_recipe(
+            segments=segments,
+            events=vision_result.events,
+            job_id=job_id,
+            providers=resolved.labels,
+        ),
+        lambda: LocalAgentProvider().synthesize_recipe(
+            segments=segments,
+            events=vision_result.events,
+            job_id=job_id,
+            providers=resolved.labels,
+        ),
+        resolved.labels,
+        "agent",
+    )
+
+
+def write_outputs(
+    recipe: Recipe,
+    out_dir: Path,
+    cfg: Settings,
+    resolved: _ResolvedProviders,
+    job_id: str,
+) -> None:
+    """Persist recipe.json and recipe.html locally and upload recipe.json to storage."""
+    with log_stage(logger, "recipe", provider=resolved.labels["storage"]) as output_meta:
+        recipe_json = recipe.model_dump_json(indent=2)
+        json_path = out_dir / "recipe.json"
+        json_path.write_text(recipe_json, encoding="utf-8")
+        html_path = write_recipe_html(recipe, out_dir / "recipe.html")
+        _with_fallback(
+            cfg.allow_fallback,
+            "recipe",
+            lambda: resolved.storage.upload_bytes(
+                recipe_json.encode("utf-8"),
+                key=f"jobs/{job_id}/recipe.json",
+                content_type="application/json",
+            ),
+            lambda: LocalStorageProvider(cfg.data_dir).upload_bytes(
+                recipe_json.encode("utf-8"),
+                key=f"jobs/{job_id}/recipe.json",
+                content_type="application/json",
+            ),
+            resolved.labels,
+            "storage",
+        )
+        output_meta["json_path"] = str(json_path)
+        output_meta["html_path"] = str(html_path)
+
+
+def process(
+    video_path: Path,
+    out_dir: Path | None = None,
+    settings: Settings | None = None,
+    storage: StorageProvider | None = None,
+    stt: STTProvider | None = None,
+    vision: VisionProvider | None = None,
+    agent: AgentProvider | None = None,
+) -> Recipe:
+    """Process a cooking video into recipe.json and recipe.html, returning the validated Recipe."""
+    resolved_settings = settings or load_settings()
+    active_job = get_job_id()
+    if active_job is None:
+        with job_context():
+            return process(
+                video_path=video_path,
+                out_dir=out_dir,
+                settings=resolved_settings,
+                storage=storage,
+                stt=stt,
+                vision=vision,
+                agent=agent,
+            )
+
+    job_out_dir = out_dir or (resolved_settings.out_dir / active_job)
+    job_out_dir.mkdir(parents=True, exist_ok=True)
+    resolved = _resolve_providers(resolved_settings, storage, stt, vision, agent)
 
     with log_stage(
         logger,
         "pipeline",
-        provider=f"{providers['stt']}+{providers['vision']}+{providers['agent']}",
+        provider=f"{resolved.labels['stt']}+{resolved.labels['vision']}+{resolved.labels['agent']}",
     ) as meta:
-        audio_path = extract_audio(video_path, target_dir)
-        frames = extract_frames(
-            video_path,
-            target_dir,
-            interval_s=cfg.frame_interval_s,
-            max_frames=cfg.max_frames,
-        )
-
-        for idx, (_, frame_path) in enumerate(frames, start=1):
-            _with_fallback(
-                cfg.allow_fallback,
-                "frames",
-                lambda fp=frame_path, i=idx: storage_impl.upload_file(
-                    fp, key=f"jobs/{job_id}/frames/{i:04d}.jpg"
-                ),
-                lambda fp=frame_path, i=idx: LocalStorageProvider(cfg.data_dir).upload_file(
-                    fp, key=f"jobs/{job_id}/frames/{i:04d}.jpg"
-                ),
-                providers,
-                "storage",
-            )
-
-        segments = _with_fallback(
-            cfg.allow_fallback,
-            "stt",
-            lambda: stt_impl.transcribe(audio_path, job_id=job_id),
-            lambda: LocalWhisperSTTProvider(cfg).transcribe(audio_path, job_id=job_id),
-            providers,
-            "stt",
-        )
-
-        vision_result = _with_fallback(
-            cfg.allow_fallback,
-            "vision",
-            lambda: vision_impl.analyze_frames(frames, job_id=job_id),
-            lambda: LocalVisionProvider().analyze_frames(frames, job_id=job_id),
-            providers,
-            "vision",
-        )
-
-        recipe = _with_fallback(
-            cfg.allow_fallback,
-            "agent",
-            lambda: agent_impl.synthesize_recipe(
-                segments=segments,
-                events=vision_result.events,
-                job_id=job_id,
-                providers=providers,
-            ),
-            lambda: LocalAgentProvider().synthesize_recipe(
-                segments=segments,
-                events=vision_result.events,
-                job_id=job_id,
-                providers=providers,
-            ),
-            providers,
-            "agent",
-        )
-
-        with log_stage(logger, "recipe", provider=providers["storage"]) as rmeta:
-            recipe_json = recipe.model_dump_json(indent=2)
-            json_path = target_dir / "recipe.json"
-            json_path.write_text(recipe_json, encoding="utf-8")
-            html_path = write_recipe_html(recipe, target_dir / "recipe.html")
-            _with_fallback(
-                cfg.allow_fallback,
-                "recipe",
-                lambda: storage_impl.upload_bytes(
-                    recipe_json.encode("utf-8"),
-                    key=f"jobs/{job_id}/recipe.json",
-                    content_type="application/json",
-                ),
-                lambda: LocalStorageProvider(cfg.data_dir).upload_bytes(
-                    recipe_json.encode("utf-8"),
-                    key=f"jobs/{job_id}/recipe.json",
-                    content_type="application/json",
-                ),
-                providers,
-                "storage",
-            )
-            rmeta["json_path"] = str(json_path)
-            rmeta["html_path"] = str(html_path)
+        audio_path = extract_audio(video_path, job_out_dir)
+        frames = sample_frames(video_path, job_out_dir, resolved_settings, resolved, active_job)
+        segments = transcribe(audio_path, resolved_settings, resolved, active_job)
+        vision_result = describe_frames(frames, resolved_settings, resolved, active_job)
+        recipe = build_recipe(segments, vision_result, resolved_settings, resolved, active_job)
+        write_outputs(recipe, job_out_dir, resolved_settings, resolved, active_job)
 
         meta["segments"] = len(segments)
         meta["frames"] = len(frames)
         meta["events"] = len(vision_result.events)
         meta["steps"] = len(recipe.steps)
-        meta["uncertainties"] = sum(len(s.uncertainties) for s in recipe.steps) + sum(
-            len(i.uncertainties) for i in recipe.ingredients
-        )
+        meta["uncertainties"] = recipe.uncertainty_count
 
     return recipe

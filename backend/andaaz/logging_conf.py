@@ -12,9 +12,12 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal  # Any: arbitrary JSON extra metadata values
 
 from andaaz.utils.correlation import get_job_id
+
+if TYPE_CHECKING:
+    from andaaz.config import Settings
 
 StageName = Literal["pipeline", "stt", "frames", "vision", "agent", "recipe"]
 
@@ -137,6 +140,16 @@ def setup_logging(
     file_handler.setFormatter(formatter)
     root.addHandler(file_handler)
     return root
+
+
+def configure_logging(settings: Settings) -> logging.Logger:
+    """Configure Andaaz Se structured logging from a Settings object."""
+    return setup_logging(
+        level=settings.log_level,
+        log_file=settings.log_file,
+        max_bytes=settings.log_max_bytes,
+        backup_count=settings.log_backup_count,
+    )
 
 
 @contextmanager

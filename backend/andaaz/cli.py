@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from andaaz.config import BACKEND_ROOT, Settings, load_settings
-from andaaz.logging_conf import setup_logging
+from andaaz.logging_conf import configure_logging
 from andaaz.pipeline import process
 from andaaz.utils.correlation import job_context
 
@@ -32,6 +32,20 @@ def cmd_lint() -> None:
         cwd=BACKEND_ROOT,
     )
     raise SystemExit(rc1 or rc2)
+
+
+def cmd_check() -> None:
+    """Run full verification suite: ruff lint + format, mypy typecheck, and pytest."""
+    checks = [
+        [sys.executable, "-m", "ruff", "check", "."],
+        [sys.executable, "-m", "ruff", "format", "--check", "."],
+        [sys.executable, "-m", "mypy", "andaaz"],
+        [sys.executable, "-m", "pytest", "-q"],
+    ]
+    for cmd in checks:
+        rc = subprocess.call(cmd, cwd=BACKEND_ROOT)
+        if rc != 0:
+            raise SystemExit(rc)
 
 
 def cmd_tail_logs() -> None:
@@ -70,7 +84,7 @@ def cmd_demo_local() -> None:
         storage_provider="local",
         agent_provider="local",
     )
-    setup_logging(level=settings.log_level, log_file=settings.log_file)
+    configure_logging(settings)
     with job_context():
         recipe = process(
             video_path=settings.data_dir / "sample.mp4",
@@ -84,7 +98,7 @@ def cmd_demo_local() -> None:
 def cmd_demo_aws() -> None:
     """Run AWS demo against data/sample.mp4 -> out/aws-demo."""
     settings = load_settings()
-    setup_logging(level=settings.log_level, log_file=settings.log_file)
+    configure_logging(settings)
     with job_context():
         recipe = process(
             video_path=settings.data_dir / "sample.mp4",

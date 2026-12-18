@@ -20,7 +20,7 @@ class LocalVisionProvider:
     def analyze_frames(
         self,
         frames: list[tuple[float, Path]],
-        job_id: str,
+        job_id: str,  # noqa: ARG002 - VisionProvider signature
     ) -> VisionResult:
         """Record sampled frame timestamps without performing visual analysis."""
         events: list[VisualEvent] = []

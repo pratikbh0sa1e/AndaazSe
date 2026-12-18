@@ -1,4 +1,9 @@
-"""Single source of truth for detecting vague Hinglish/English/Devanagari quantities."""
+"""Single source of truth for detecting vague Hinglish/English/Devanagari quantities.
+
+Why: Andaaz Se intentionally preserves Dadi's qualitative measurements ("thoda sa",
+"andaza se") instead of fabricating gram/ml numbers. Centralizing normalized matching
+here guarantees every schema validator, auto-repair pass, and test enforces the same rules.
+"""
 
 from __future__ import annotations
 

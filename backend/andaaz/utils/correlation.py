@@ -5,10 +5,12 @@ from __future__ import annotations
 import contextvars
 import uuid
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
-from typing import Any, TypeVar
+from typing import ParamSpec, TypeVar
 
 T = TypeVar("T")
+_P = ParamSpec("_P")
 
 job_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("job_id", default=None)
 
@@ -34,7 +36,21 @@ def job_context(job_id: str | None = None) -> Iterator[str]:
         job_id_var.reset(token)
 
 
-def submit_with_context(pool: Any, fn: Callable[..., T], *args: object, **kwargs: object) -> Any:
-    """Submit a callable to a ThreadPoolExecutor preserving the caller's contextvars."""
+def submit_with_context(
+    pool: ThreadPoolExecutor,
+    fn: Callable[_P, T],
+    *args: _P.args,
+    **kwargs: _P.kwargs,
+) -> Future[T]:
+    """Submit a callable to a ThreadPoolExecutor preserving the caller's contextvars.
+
+    Why: Python threads start with an empty context; capturing ``copy_context()`` on the
+    submitting thread (before ``pool.submit``) ensures ``job_id`` and stage callbacks
+    flow into worker logs.
+    """
     ctx = contextvars.copy_context()
-    return pool.submit(ctx.run, fn, *args, **kwargs)
+
+    def _run_in_copied_context() -> T:
+        return ctx.run(fn, *args, **kwargs)
+
+    return pool.submit(_run_in_copied_context)

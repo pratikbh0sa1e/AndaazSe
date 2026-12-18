@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import sys
 import time
@@ -140,10 +141,8 @@ def check_transcribe(settings: Settings) -> bool:
             lambda: transcribe.delete_transcription_job(TranscriptionJobName=job_name),
             lambda: s3.delete_object(Bucket=bucket, Key=key),
         ):
-            try:
+            with contextlib.suppress(Exception):
                 cleanup()
-            except Exception:
-                pass
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

@@ -38,7 +38,11 @@ class LocalWhisperSTTProvider:
             cls._model_cache[key] = WhisperModel(model_name, device=device)
         return cls._model_cache[key]
 
-    def transcribe(self, audio_path: Path, job_id: str) -> list[Segment]:
+    def transcribe(
+        self,
+        audio_path: Path,
+        job_id: str,  # noqa: ARG002 - STTProvider signature
+    ) -> list[Segment]:
         """Transcribe audio locally using cached Whisper model."""
         model_name = self.settings.whisper_model
         device = self.settings.whisper_device

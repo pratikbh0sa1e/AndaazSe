@@ -17,12 +17,14 @@ def test_logging_job_id_in_context_and_threads(tmp_path: Path) -> None:
         logger.info(f"worker_{idx}", extra={"stage": "vision", "provider": "aws"})
         return get_job_id()
 
-    with job_context("job-xyz"):
-        with log_stage(logger, "vision", provider="aws", frames=2) as meta:
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                futures = [submit_with_context(pool, worker, i) for i in range(2)]
-                results = [f.result() for f in futures]
-            meta["events"] = 2
+    with (
+        job_context("job-xyz"),
+        log_stage(logger, "vision", provider="aws", frames=2) as meta,
+    ):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [submit_with_context(pool, worker, i) for i in range(2)]
+            results = [f.result() for f in futures]
+        meta["events"] = 2
 
     assert results == ["job-xyz", "job-xyz"]
     lines = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]

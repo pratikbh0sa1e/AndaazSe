@@ -13,14 +13,18 @@ logger = get_logger("utils.audio")
 
 
 def resolve_ffmpeg() -> str:
-    """Locate ffmpeg executable from PATH or imageio-ffmpeg."""
+    """Locate the ffmpeg executable from PATH or bundled imageio-ffmpeg.
+
+    Raises:
+        ProviderError: If neither system ffmpeg nor imageio-ffmpeg is available.
+    """
     exe = shutil.which("ffmpeg")
     if exe:
         return exe
     try:
         import imageio_ffmpeg
 
-        return imageio_ffmpeg.get_ffmpeg_exe()
+        return str(imageio_ffmpeg.get_ffmpeg_exe())
     except Exception as exc:
         raise ProviderError(
             service="audio",

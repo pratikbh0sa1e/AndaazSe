@@ -28,16 +28,16 @@
 |---|---|---|
 | Package root | `andaaz/__init__.py` | Package version metadata |
 | Configuration | `andaaz/config.py` | Typed `Settings`, `.env` loading into `os.environ`, and startup credential check |
-| Error hierarchy | `andaaz/errors.py` | Typed `AndaazError`, `ConfigError`, `ProviderError`, and `botocore` mapping |
-| Structured logging | `andaaz/logging_conf.py` | Rotating JSON logs (`ts`, `job_id`, `stage`, `provider`, `duration_ms`) and `log_stage` |
+| Error hierarchy | `andaaz/errors.py` | Typed `AndaazError`, `ConfigError`, `InputError`, `NotFoundError`, `ProviderError`, `botocore` mapping |
+| Structured logging | `andaaz/logging_conf.py` | Rotating JSON logs (`ts`, `job_id`, `stage`, `provider`, `duration_ms`), `log_stage`, `configure_logging` |
 | Data contracts | `andaaz/schemas.py` | Pydantic v2 models (`Segment`, `VisualEvent`, `Uncertainty`, `Recipe`) and `repair_uncertainties` |
 | HTML renderer | `andaaz/render.py` | Self-contained `recipe.html` generator with uncertainty badges and providers banner |
 | Strands wrapper | `andaaz/agent_strands.py` | Isolated `strands-agents` + `BedrockModel` integration with transcript/visual/uncertainty tools |
-| Pipeline | `andaaz/pipeline.py` | Orchestrates extraction, storage, STT, vision, agent synthesis, fallback, and outputs |
+| Pipeline | `andaaz/pipeline.py` | Table-of-contents orchestrator (`sample_frames`, `transcribe`, `describe_frames`, `build_recipe`, `write_outputs`) |
 | API server | `andaaz/api/main.py` | FastAPI endpoints, upload validation, error mapping, and optional static UI mount |
 | API job store | `andaaz/api/jobs.py` | Thread-safe in-memory `JobStore` tracking job status, stage, recipe, and error |
 | React UI | `frontend/src/App.tsx` | React 18 + Vite + TypeScript SPA polling `/api/jobs/{id}` and rendering recipes |
-| CLI entrypoints | `andaaz/cli.py` | Cross-platform `uv run andaaz-*` commands for Windows PowerShell |
+| CLI entrypoints | `andaaz/cli.py` | Cross-platform `uv run andaaz-*` commands (`check`, `lint`, `test`, `serve`, `pipeline`, `tail-logs`) |
 | Provider protocols | `andaaz/providers/base.py` | `StorageProvider`, `STTProvider`, `VisionProvider`, `AgentProvider` Protocols |
 | Provider factory | `andaaz/providers/factory.py` | Env-driven selector for `local` vs `aws`/`s3`/`strands` implementations |
 | S3 storage | `andaaz/providers/storage_s3.py` | Private S3 artifact uploads with `tenacity` retries |
@@ -47,6 +47,17 @@
 | Bedrock vision | `andaaz/providers/vision_aws.py` | Concurrent Bedrock `converse` frame analysis with per-frame error isolation |
 | Local vision stub | `andaaz/providers/vision_local.py` | Honest offline stub (`confidence=0.0`, no visual claims) |
 | Local rule agent | `andaaz/providers/agent_local.py` | Deterministic pause grouping, sensory cue extraction, and vague-term preservation |
+
+### Where do I look?
+
+| Task | File(s) |
+|---|---|
+| Change vague Hinglish/Devanagari matching | `backend/andaaz/utils/vague.py`, `backend/tests/test_vague.py` |
+| Change `Recipe` schema or repair guard | `backend/andaaz/schemas.py`, `backend/tests/test_schemas.py`, `backend/tests/test_repair.py` |
+| Add/edit a pipeline stage | `backend/andaaz/pipeline.py`, `docs/ARCHITECTURE.md` |
+| Add/switch a provider | `backend/andaaz/providers/base.py`, `backend/andaaz/providers/factory.py` |
+| Modify HTTP routes or upload limits | `backend/andaaz/api/main.py`, `backend/andaaz/api/jobs.py`, `backend/tests/test_api.py` |
+| Edit React UI components | `frontend/src/components/*.tsx`, `frontend/src/hooks/useJob.ts` |
 
 ## Providers and stores
 
@@ -104,6 +115,7 @@ All variables defined in `backend/.env.example`:
 | 2026-12-18 | Explicit `load_dotenv(..., override=False)` in `config.py` | `pydantic-settings` alone does not populate `os.environ` for `boto3` | Relying solely on shell exports or `pydantic-settings` |
 | 2026-12-18 | In-memory `JobStore` + `stage_listener_context` in `logging_conf.py` | Live progress updates from pipeline stages without coupling pipeline to FastAPI | Polling log files from HTTP handlers |
 | 2026-12-18 | Vite `/api` proxy in dev + FastAPI static `frontend/dist` in `andaaz-serve` | Zero-CORS dev workflow and single-command local full-stack run | Configuring permissive wildcard CORS headers |
+| 2026-12-18 | Enforce ruff `C901 <= 10`, `ARG`, `SIM` and `mypy --strict` on core modules | Keep pipeline/API small, readable, and free of drift | Unchecked helper growth and untyped boundaries |
 
 ## Known limitations
 

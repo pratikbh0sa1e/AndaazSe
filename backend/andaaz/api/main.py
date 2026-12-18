@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from andaaz.api.jobs import JobRecord, JobStore
 from andaaz.config import REPO_ROOT, Settings, load_settings
 from andaaz.errors import ConfigError, InputError, NotFoundError, ProviderError
-from andaaz.logging_conf import get_logger, setup_logging, stage_listener_context
+from andaaz.logging_conf import configure_logging, get_logger, stage_listener_context
 from andaaz.pipeline import process
 from andaaz.render import render_recipe_html
 from andaaz.schemas import Recipe
@@ -24,7 +24,7 @@ logger = get_logger("api.main")
 
 ALLOWED_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".wav"})
 UPLOAD_CHUNK_BYTES = 1_048_576  # 1 MB chunks to bound memory during upload validation
-_JOB_PATH_RE = re.compile(r"^/api/(?:jobs|recipes)/([a-zA-Z0-9_-]+)")
+_JOB_ID_PATH_PATTERN = re.compile(r"^/api/(?:jobs|recipes)/([a-zA-Z0-9_-]+)")
 
 ProcessCallable = Callable[[Path, Path, Settings], Recipe]
 
@@ -113,52 +113,37 @@ def _run_job_in_background(
 ) -> None:
     """Execute pipeline under job_context and update JobStore on stages, success, or failure."""
     out_dir = settings.out_dir / job_id
-    with job_context(job_id):
-        with stage_listener_context(lambda stage: store.set_stage(job_id, stage)):
-            store.set_running(job_id)
-            try:
-                recipe = process_fn(video_path, out_dir, settings)
-                store.set_done(job_id, recipe)
-            except Exception as exc:
-                logger.error(
-                    "api_job_failed",
-                    extra={"extra_data": {"error": str(exc), "error_type": type(exc).__name__}},
-                )
-                store.set_failed(job_id, str(exc))
+    with (
+        job_context(job_id),
+        stage_listener_context(lambda stage: store.set_stage(job_id, stage)),
+    ):
+        store.set_running(job_id)
+        try:
+            recipe = process_fn(video_path, out_dir, settings)
+            store.set_done(job_id, recipe)
+        except Exception as exc:
+            logger.error(
+                "api_job_failed",
+                extra={"extra_data": {"error": str(exc), "error_type": type(exc).__name__}},
+            )
+            store.set_failed(job_id, str(exc))
 
 
-def create_app(
-    settings: Settings | None = None,
-    process_fn: ProcessCallable | None = None,
-    dist_dir: Path | None = None,
-) -> FastAPI:
-    """Build and configure the FastAPI application."""
-    cfg = settings or load_settings()
-    setup_logging(
-        level=cfg.log_level,
-        log_file=cfg.log_file,
-        max_bytes=cfg.log_max_bytes,
-        backup_count=cfg.log_backup_count,
-    )
-    store = JobStore()
-    runner = process_fn or _default_process
-
-    app = FastAPI(title="Andaaz Se API", version="0.1.0")
-    app.state.job_store = store
-    app.state.settings = cfg
-
+def _register_middleware(app: FastAPI) -> None:
     @app.middleware("http")
     async def attach_job_context(
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
-        match = _JOB_PATH_RE.match(request.url.path)
-        req_job_id = match.group(1) if match else new_job_id()
-        with job_context(req_job_id):
+        match = _JOB_ID_PATH_PATTERN.match(request.url.path)
+        correlation_job_id = match.group(1) if match else new_job_id()
+        with job_context(correlation_job_id):
             response = await call_next(request)
-            response.headers["X-Job-Id"] = get_job_id() or req_job_id
+            response.headers["X-Job-Id"] = get_job_id() or correlation_job_id
             return response
 
+
+def _register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(InputError)
     async def handle_input_error(_: Request, exc: InputError) -> JSONResponse:
         return _error_response(400, exc)
@@ -175,6 +160,13 @@ def create_app(
     async def handle_config_error(_: Request, exc: ConfigError) -> JSONResponse:
         return _error_response(500, exc)
 
+
+def _register_process_routes(
+    app: FastAPI,
+    cfg: Settings,
+    store: JobStore,
+    pipeline_runner: ProcessCallable,
+) -> None:
     @app.get("/api/health", response_model=HealthResponse)
     def health() -> HealthResponse:
         return HealthResponse(
@@ -197,15 +189,12 @@ def create_app(
         video_path = await _save_validated_upload(file, job_id=job_id, settings=cfg)
         store.create(job_id)
         background_tasks.add_task(
-            _run_job_in_background,
-            job_id,
-            video_path,
-            cfg,
-            store,
-            runner,
+            _run_job_in_background, job_id, video_path, cfg, store, pipeline_runner
         )
         return ProcessResponse(job_id=job_id)
 
+
+def _register_recipe_routes(app: FastAPI, cfg: Settings, store: JobStore) -> None:
     @app.get("/api/jobs/{job_id}", response_model=JobRecord)
     def get_job(job_id: str) -> JobRecord:
         rec = store.get(job_id)
@@ -234,6 +223,27 @@ def create_app(
         if rec is not None and rec.recipe is not None:
             return HTMLResponse(content=render_recipe_html(rec.recipe))
         raise NotFoundError(f"HTML recipe for job '{job_id}' was not found.")
+
+
+def create_app(
+    settings: Settings | None = None,
+    process_fn: ProcessCallable | None = None,
+    dist_dir: Path | None = None,
+) -> FastAPI:
+    """Build and configure the FastAPI application."""
+    cfg = settings or load_settings()
+    configure_logging(cfg)
+    store = JobStore()
+    pipeline_runner = process_fn or _default_process
+
+    app = FastAPI(title="Andaaz Se API", version="0.1.0")
+    app.state.job_store = store
+    app.state.settings = cfg
+
+    _register_middleware(app)
+    _register_error_handlers(app)
+    _register_process_routes(app, cfg, store, pipeline_runner)
+    _register_recipe_routes(app, cfg, store)
 
     frontend_dist = dist_dir or (REPO_ROOT / "frontend" / "dist")
     if frontend_dist.is_dir():

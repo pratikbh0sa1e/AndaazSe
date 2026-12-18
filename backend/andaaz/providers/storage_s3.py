@@ -74,6 +74,6 @@ class S3StorageProvider:
         """Download raw bytes for an S3 key."""
         try:
             resp = self._client.get_object(Bucket=self.bucket, Key=key)
-            return resp["Body"].read()
+            return bytes(resp["Body"].read())
         except (ClientError, BotoCoreError) as exc:
             raise map_boto_error("s3", exc) from exc

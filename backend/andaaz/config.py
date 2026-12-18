@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal  # Any: accepts optional injected/stubbed boto3 STS client
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
@@ -87,11 +87,16 @@ def _resolve_env_file(env_file: Path | str | None) -> Path | None:
 
 
 def load_settings(env_file: Path | str | None = None) -> Settings:
-    """Load .env into process environment (for boto3) and return validated Settings."""
+    """Load .env into process environment (for boto3) and return validated Settings.
+
+    Why: pydantic-settings reads .env into Settings fields only; boto3 reads credentials
+    from os.environ, so load_dotenv populates process env before any AWS client runs.
+    """
     env_path = _resolve_env_file(env_file)
     if env_path is not None:
         load_dotenv(dotenv_path=env_path, override=False)
-        return Settings(_env_file=env_path)
+        # SettingsConfigDict accepts _env_file at runtime, though pydantic's mypy plugin omits it.
+        return Settings(_env_file=env_path)  # type: ignore[call-arg]
     return Settings()
 
 

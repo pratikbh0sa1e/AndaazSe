@@ -183,7 +183,7 @@ class LocalAgentProvider:
     def synthesize_recipe(
         self,
         segments: list[Segment],
-        events: list[VisualEvent],
+        events: list[VisualEvent],  # noqa: ARG002 - satisfies AgentProvider; local mode ignores stub vision
         job_id: str,
         providers: dict[str, str],
     ) -> Recipe:
@@ -238,7 +238,5 @@ class LocalAgentProvider:
             recipe = repair_uncertainties(draft)
             meta["steps"] = len(recipe.steps)
             meta["ingredients"] = len(recipe.ingredients)
-            meta["uncertainties"] = sum(len(s.uncertainties) for s in recipe.steps) + sum(
-                len(i.uncertainties) for i in recipe.ingredients
-            )
+            meta["uncertainties"] = recipe.uncertainty_count
             return recipe

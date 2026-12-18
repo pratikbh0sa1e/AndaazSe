@@ -36,6 +36,7 @@ packages = ["andaaz", "scripts"]
 [project.scripts]
 andaaz-test = "andaaz.cli:cmd_test"
 andaaz-lint = "andaaz.cli:cmd_lint"
+andaaz-check = "andaaz.cli:cmd_check"
 andaaz-tail-logs = "andaaz.cli:cmd_tail_logs"
 andaaz-pipeline = "andaaz.cli:cmd_pipeline"
 andaaz-demo-local = "andaaz.cli:cmd_demo_local"
@@ -52,4 +53,18 @@ line-length = 100
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+select = ["E", "F", "I", "UP", "B", "C90", "ARG", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["ARG"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["andaaz.schemas", "andaaz.errors", "andaaz.config", "andaaz.utils.*"]
+strict = true
