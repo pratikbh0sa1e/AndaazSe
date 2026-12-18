@@ -5,9 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from andaaz.agent_strands import AgentContext, StrandsBedrockAgentProvider
+from andaaz.agent_strands import (
+    AgentContext,
+    StrandsBedrockAgentProvider,
+    merge_flagged_uncertainties,
+)
 from andaaz.config import Settings
-from andaaz.schemas import DraftRecipe, Ingredient, RecipeStep, Segment, VisualEvent
+from andaaz.schemas import DraftRecipe, Ingredient, RecipeStep, Segment, Uncertainty, VisualEvent
 
 
 @dataclass
@@ -101,3 +105,39 @@ def test_strands_agent_wrapper_calls_tools_merges_and_repairs() -> None:
     assert recipe.steps[1].uncertainties[0].confidence == "low"
     assert recipe.ingredients[0].uncertainties[0].term == "thoda"
     assert recipe.ingredients[1].uncertainties[0].term == "andaza"
+
+
+def test_merge_flagged_uncertainties_edge_cases() -> None:
+    draft = DraftRecipe(
+        name="Test",
+        steps=[
+            RecipeStep(
+                step_number=1,
+                instruction="Step 1",
+                spoken="Thoda sa ghee daalo.",
+                start=0.0,
+                end=10.0,
+                uncertainties=[Uncertainty(term="thoda", confidence="low")],
+            ),
+            RecipeStep(
+                step_number=2,
+                instruction="Step 2",
+                spoken="Andaza se cheeni daalo.",
+                start=10.0,
+                end=20.0,
+            ),
+        ],
+    )
+    flagged = [
+        # Duplicate term on step 1 -> should not duplicate
+        (5.0, Uncertainty(term="thoda", confidence="medium")),
+        # Boundary timestamp spanning step 1 & step 2 -> attaches to first matching (step 1)
+        (10.0, Uncertainty(term="kuch", confidence="low")),
+        # Timestamp overlapping neither step, but term matches step 2 spoken -> attaches to step 2
+        (99.0, Uncertainty(term="andaza", confidence="medium", evidence="frame at 15s")),
+    ]
+    merged = merge_flagged_uncertainties(draft, flagged)
+    step1_terms = [u.term for u in merged.steps[0].uncertainties]
+    step2_terms = [u.term for u in merged.steps[1].uncertainties]
+    assert step1_terms == ["thoda", "kuch"]
+    assert "andaza" in step2_terms
