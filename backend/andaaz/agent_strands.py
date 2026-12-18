@@ -5,11 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal  # Any: wraps untyped Strands tool decorators & test agent factory
 
+from pydantic import ValidationError
 from strands import Agent, tool
 from strands.models import BedrockModel
 
 from andaaz.config import Settings
-from andaaz.errors import map_boto_error
+from andaaz.errors import ProviderError, map_boto_error
 from andaaz.logging_conf import get_logger, log_stage
 from andaaz.schemas import (
     DraftRecipe,
@@ -23,6 +24,8 @@ from andaaz.schemas import (
 from andaaz.utils.vague import find_vague_terms
 
 logger = get_logger("agent_strands")
+
+MAX_STRUCTURED_OUTPUT_ATTEMPTS = 3
 
 SYSTEM_PROMPT = """You are Andaaz Se, a culinary assistant preserving Dadi's Hinglish wisdom.
 Use the provided tools (`get_transcript`, `get_visual`, `flag_uncertainty`) to inspect the entire
@@ -167,6 +170,65 @@ def merge_flagged_uncertainties(
     return draft
 
 
+def _invoke_with_structured_retry(agent: Any, initial_prompt: str) -> tuple[Any, DraftRecipe]:
+    """Call Strands agent and retry with a corrective prompt on malformed structured output.
+
+    Why: Models occasionally omit a required field or return malformed JSON on the first pass;
+    retrying with the Pydantic validation error recovers cleanly without crashing the pipeline.
+    """
+    current_prompt = initial_prompt
+    last_error: Exception | None = None
+    for attempt in range(1, MAX_STRUCTURED_OUTPUT_ATTEMPTS + 1):
+        try:
+            result = agent(current_prompt)
+        except (ValidationError, ValueError) as exc:
+            last_error = exc
+            logger.warning(
+                "structured_output_retry",
+                extra={"stage": "agent", "extra_data": {"attempt": attempt, "error": str(exc)}},
+            )
+            current_prompt = (
+                f"Your previous structured output failed validation: {exc}. "
+                "Please return a valid DraftRecipe matching the required schema."
+            )
+            continue
+        except Exception as exc:
+            raise map_boto_error("bedrock", exc) from exc
+
+        raw_output = getattr(result, "structured_output", None)
+        if raw_output is None:
+            last_error = ValueError("Agent returned no structured_output.")
+        else:
+            try:
+                draft = (
+                    raw_output
+                    if isinstance(raw_output, DraftRecipe)
+                    else DraftRecipe.model_validate(raw_output)
+                )
+                return result, draft
+            except (ValidationError, ValueError) as exc:
+                last_error = exc
+
+        logger.warning(
+            "structured_output_retry",
+            extra={"stage": "agent", "extra_data": {"attempt": attempt, "error": str(last_error)}},
+        )
+        current_prompt = (
+            f"Your previous structured output failed validation: {last_error}. "
+            "Please return a valid DraftRecipe matching the required schema."
+        )
+
+    raise ProviderError(
+        service="bedrock",
+        code="StructuredOutputInvalid",
+        retryable=False,
+        message=(
+            f"Structured output remained invalid after {MAX_STRUCTURED_OUTPUT_ATTEMPTS} "
+            f"attempts: {last_error}"
+        ),
+    )
+
+
 class StrandsBedrockAgentProvider:
     """Recipe synthesis using Strands Agents SDK + Amazon Bedrock."""
 
@@ -216,17 +278,7 @@ class StrandsBedrockAgentProvider:
                 "inspect the full timeline, call `flag_uncertainty` for every vague quantity, "
                 "and return the structured recipe."
             )
-            try:
-                result = agent(prompt)
-            except Exception as exc:
-                raise map_boto_error("bedrock", exc) from exc
-
-            raw_output = result.structured_output
-            draft = (
-                raw_output
-                if isinstance(raw_output, DraftRecipe)
-                else DraftRecipe.model_validate(raw_output)
-            )
+            result, draft = _invoke_with_structured_retry(agent, prompt)
             draft.job_id = job_id
             draft.providers = providers
             merge_flagged_uncertainties(draft, ctx.uncertainties)

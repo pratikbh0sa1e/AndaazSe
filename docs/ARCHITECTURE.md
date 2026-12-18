@@ -116,6 +116,7 @@ All variables defined in `backend/.env.example`:
 | 2026-12-18 | In-memory `JobStore` + `stage_listener_context` in `logging_conf.py` | Live progress updates from pipeline stages without coupling pipeline to FastAPI | Polling log files from HTTP handlers |
 | 2026-12-18 | Vite `/api` proxy in dev + FastAPI static `frontend/dist` in `andaaz-serve` | Zero-CORS dev workflow and single-command local full-stack run | Configuring permissive wildcard CORS headers |
 | 2026-12-18 | Enforce ruff `C901 <= 10`, `ARG`, `SIM` and `mypy --strict` on core modules | Keep pipeline/API small, readable, and free of drift | Unchecked helper growth and untyped boundaries |
+| 2026-12-18 | Part 9C: Retry Strands structured output up to 3 attempts on `ValidationError` | Recovers from occasional malformed LLM output with corrective prompt | Failing immediately on the first invalid schema response |
 
 ## Known limitations
 

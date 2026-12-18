@@ -141,3 +141,51 @@ def test_merge_flagged_uncertainties_edge_cases() -> None:
     step2_terms = [u.term for u in merged.steps[1].uncertainties]
     assert step1_terms == ["thoda", "kuch"]
     assert "andaza" in step2_terms
+
+
+def test_strands_structured_output_retries_on_validation_error() -> None:
+    prompts_seen: list[str] = []
+
+    def fake_agent_factory(ctx: AgentContext, tools: list[Any]):
+        def run(prompt: str) -> _FakeAgentResult:
+            prompts_seen.append(prompt)
+            if len(prompts_seen) == 1:
+                return _FakeAgentResult(
+                    structured_output={"not_a_recipe": True},  # type: ignore[arg-type]
+                    metrics=_FakeMetrics(accumulated_usage={"inputTokens": 50, "outputTokens": 10}),
+                )
+            return _FakeAgentResult(
+                structured_output=DraftRecipe(
+                    name="Retried Halwa",
+                    ingredients=[Ingredient(item="Ghee", qty="thoda sa")],
+                    steps=[
+                        RecipeStep(
+                            step_number=1,
+                            instruction="Heat ghee.",
+                            spoken="Thoda sa ghee daalo.",
+                        )
+                    ],
+                ),
+                metrics=_FakeMetrics(accumulated_usage={"inputTokens": 100, "outputTokens": 40}),
+            )
+
+        return run
+
+    settings = Settings(
+        andaaz_bucket="b",
+        bedrock_llm_model_id="m1",
+        bedrock_vision_model_id="m2",
+    )
+    recipe = StrandsBedrockAgentProvider(
+        settings=settings,
+        agent_factory=fake_agent_factory,
+    ).synthesize_recipe(
+        segments=[Segment(start=0.0, end=5.0, text="Thoda sa ghee daalo.")],
+        events=[],
+        job_id="retry01",
+        providers={"stt": "local", "vision": "local", "agent": "strands"},
+    )
+    assert len(prompts_seen) == 2
+    assert "failed validation" in prompts_seen[1]
+    assert recipe.name == "Retried Halwa"
+    assert recipe.ingredients[0].uncertainties[0].term == "thoda"
