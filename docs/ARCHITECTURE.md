@@ -36,6 +36,7 @@
 | Pipeline | `andaaz/pipeline.py` | Orchestrates extraction, storage, STT, vision, agent synthesis, fallback, and outputs |
 | API server | `andaaz/api/main.py` | FastAPI endpoints, upload validation, error mapping, and optional static UI mount |
 | API job store | `andaaz/api/jobs.py` | Thread-safe in-memory `JobStore` tracking job status, stage, recipe, and error |
+| React UI | `frontend/src/App.tsx` | React 18 + Vite + TypeScript SPA polling `/api/jobs/{id}` and rendering recipes |
 | CLI entrypoints | `andaaz/cli.py` | Cross-platform `uv run andaaz-*` commands for Windows PowerShell |
 | Provider protocols | `andaaz/providers/base.py` | `StorageProvider`, `STTProvider`, `VisionProvider`, `AgentProvider` Protocols |
 | Provider factory | `andaaz/providers/factory.py` | Env-driven selector for `local` vs `aws`/`s3`/`strands` implementations |
@@ -102,6 +103,7 @@ All variables defined in `backend/.env.example`:
 | 2026-12-18 | Use `imageio-ffmpeg` fallback in `utils/audio.py` | Works out of the box on Windows without requiring global `ffmpeg` install | Requiring manual system `ffmpeg` PATH setup |
 | 2026-12-18 | Explicit `load_dotenv(..., override=False)` in `config.py` | `pydantic-settings` alone does not populate `os.environ` for `boto3` | Relying solely on shell exports or `pydantic-settings` |
 | 2026-12-18 | In-memory `JobStore` + `stage_listener_context` in `logging_conf.py` | Live progress updates from pipeline stages without coupling pipeline to FastAPI | Polling log files from HTTP handlers |
+| 2026-12-18 | Vite `/api` proxy in dev + FastAPI static `frontend/dist` in `andaaz-serve` | Zero-CORS dev workflow and single-command local full-stack run | Configuring permissive wildcard CORS headers |
 
 ## Known limitations
 

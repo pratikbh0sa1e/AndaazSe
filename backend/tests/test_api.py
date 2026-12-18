@@ -150,7 +150,7 @@ def test_provider_failure_sets_job_failed(tmp_path: Path) -> None:
 
 
 def test_direct_provider_error_returns_502(tmp_path: Path) -> None:
-    app = create_app(settings=_make_settings(tmp_path))
+    app = create_app(settings=_make_settings(tmp_path), dist_dir=tmp_path / "no_dist")
 
     @app.get("/api/boom")
     def boom() -> None:
