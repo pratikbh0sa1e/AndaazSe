@@ -1,0 +1,100 @@
+# Andaaz Se — Architecture
+
+> Single source of truth for the system design. Update this document in the same commit as any change to pipeline stages, providers, modules, API routes, env vars, or architectural decisions.
+
+## Overview
+
+**Andaaz Se** converts Hinglish home-cooking videos (e.g., Dadi making *gajar ka halwa*) into structured, beginner-friendly recipes (`recipe.json`, `recipe.html`, and an interactive React UI) while **preserving vague culinary quantities** (`"thoda sa"`, `"andaza se"`, `"chutki bhar"`) with explicit `Uncertainty` badges instead of inventing gram or milliliter numbers.
+
+## Data-flow diagram
+
+```
+  Video (.mp4/.mov/.mkv/.webm)
+     │
+     ├──► Audio (16kHz mono WAV, ffmpeg) ──► STTProvider (local: Whisper | aws: Transcribe) ──┐
+     │                                                                                         ▼
+     └──► Frames (1/8s, <=1024px JPEG)   ──► VisionProvider (local: stub | aws: Bedrock) ──► AgentProvider
+                                                                                               │
+                                                                                               ▼
+                                                                               repair_uncertainties() + Recipe
+                                                                                               │
+                                                                                               ▼
+                                                                         recipe.json + recipe.html ──► FastAPI ──► React UI
+```
+
+## Components
+
+| Component | File | Responsibility |
+|---|---|---|
+| Package root | `andaaz/__init__.py` | Package version metadata |
+| Configuration | `andaaz/config.py` | Typed `Settings`, `.env` loading into `os.environ`, and startup credential check |
+| Error hierarchy | `andaaz/errors.py` | Typed `AndaazError`, `ConfigError`, `ProviderError`, and `botocore` mapping |
+| Structured logging | `andaaz/logging_conf.py` | Rotating JSON logs (`ts`, `job_id`, `stage`, `provider`, `duration_ms`) and `log_stage` |
+| Data contracts | `andaaz/schemas.py` | Pydantic v2 models (`Segment`, `VisualEvent`, `Uncertainty`, `Recipe`) and `repair_uncertainties` |
+| HTML renderer | `andaaz/render.py` | Self-contained `recipe.html` generator with uncertainty badges and providers banner |
+| Strands wrapper | `andaaz/agent_strands.py` | Isolated `strands-agents` + `BedrockModel` integration with transcript/visual/uncertainty tools |
+| Pipeline | `andaaz/pipeline.py` | Orchestrates extraction, storage, STT, vision, agent synthesis, fallback, and outputs |
+| CLI entrypoints | `andaaz/cli.py` | Cross-platform `uv run andaaz-*` commands for Windows PowerShell |
+| Provider protocols | `andaaz/providers/base.py` | `StorageProvider`, `STTProvider`, `VisionProvider`, `AgentProvider` Protocols |
+| Provider factory | `andaaz/providers/factory.py` | Env-driven selector for `local` vs `aws`/`s3`/`strands` implementations |
+| S3 storage | `andaaz/providers/storage_s3.py` | Private S3 artifact uploads with `tenacity` retries |
+| Local storage | `andaaz/providers/storage_local.py` | Local filesystem artifact storage under `DATA_DIR/storage` |
+| AWS Transcribe STT | `andaaz/providers/stt_aws.py` | Amazon Transcribe (`hi`/`multi`/`auto`) and word-to-segment grouping |
+| Local Whisper STT | `andaaz/providers/stt_local.py` | Cached `faster-whisper` local transcription |
+| Bedrock vision | `andaaz/providers/vision_aws.py` | Concurrent Bedrock `converse` frame analysis with per-frame error isolation |
+| Local vision stub | `andaaz/providers/vision_local.py` | Honest offline stub (`confidence=0.0`, no visual claims) |
+| Local rule agent | `andaaz/providers/agent_local.py` | Deterministic pause grouping, sensory cue extraction, and vague-term preservation |
+
+## Providers and stores
+
+```python
+# Provider switch (~10 lines in andaaz/providers/factory.py)
+storage = S3StorageProvider(...) if cfg.storage_provider == "s3" else LocalStorageProvider(...)
+stt     = AWSTranscribeProvider(...) if cfg.stt_provider == "aws" else LocalWhisperSTTProvider(...)
+vision  = AWSBedrockVisionProvider(...) if cfg.vision_provider == "aws" else LocalVisionProvider()
+agent   = StrandsBedrockAgentProvider(...) if (cfg.agent_provider == "strands" and cfg.llm_provider == "bedrock") else LocalAgentProvider()
+```
+
+| Capability | Protocol | Local implementation | AWS implementation | Selecting env var(s) |
+|---|---|---|---|---|
+| `stt` | `STTProvider` | `LocalWhisperSTTProvider` (`local`) | `AWSTranscribeProvider` (`aws`) | `STT_PROVIDER` |
+| `vision` | `VisionProvider` | `LocalVisionProvider` (`local`) | `AWSBedrockVisionProvider` (`aws`) | `VISION_PROVIDER` |
+| `storage` | `StorageProvider` | `LocalStorageProvider` (`local`) | `S3StorageProvider` (`s3`) | `STORAGE_PROVIDER` |
+| `agent` | `AgentProvider` | `LocalAgentProvider` (`local`) | `StrandsBedrockAgentProvider` (`strands` + `bedrock`) | `AGENT_PROVIDER`, `LLM_PROVIDER` |
+
+## API routes
+
+*FastAPI routes will be added in Part 4 (`andaaz/api/main.py`).*
+
+## Env var reference
+
+All variables defined in `backend/.env.example`:
+
+- `STT_PROVIDER`, `VISION_PROVIDER`, `LLM_PROVIDER`, `STORAGE_PROVIDER`, `AGENT_PROVIDER`, `ALLOW_FALLBACK`
+- `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `AWS_REGION`, `ANDAAZ_BUCKET`
+- `BEDROCK_LLM_MODEL_ID`, `BEDROCK_VISION_MODEL_ID`
+- `TRANSCRIBE_MODE`, `TRANSCRIBE_LANGUAGE_OPTIONS`
+- `WHISPER_MODEL`, `WHISPER_DEVICE`, `DATA_DIR`, `OUT_DIR`
+- `LOG_LEVEL`, `LOG_FILE`, `LOG_MAX_BYTES`, `LOG_BACKUP_COUNT`
+- `VISION_MAX_WORKERS`, `FRAME_INTERVAL_S`, `MAX_FRAMES`
+
+## Vague-term policy
+
+1. `andaaz/utils/vague.py` (`find_vague_terms`) is the single source of truth for Hinglish, English, and Devanagari vague phrases (`thoda`, `andaza`, `kuch`, `chutki`, `as needed`, `jitna chahiye`, `swad anusar`, `aankh se dekh ke`).
+2. `qty` always keeps Dadi's original wording; gram/ml values are forbidden unless supported by visual `evidence` in `Uncertainty.interpretation` with `confidence <= "medium"`.
+3. Two-layer guard: `repair_uncertainties()` fills any uncovered vague term with `Uncertainty(confidence="low")` and logs `uncertainty_autorepaired`, then `Recipe` model validation rejects any missing coverage.
+
+## Decisions
+
+| Date | Decision | Reason | Alternatives rejected |
+|---|---|---|---|
+| 2026-12-18 | Isolate `strands-agents==1.70.0` in `agent_strands.py` | Prevents SDK API churn from leaking across pipeline/tests | Importing `strands` in `pipeline.py` and `factory.py` directly |
+| 2026-12-18 | Two-layer `DraftRecipe` -> `repair_uncertainties()` -> `Recipe` guard | LLM structured output should never crash a live demo on a missed `Uncertainty` | Validating `Recipe` directly inside Strands structured output |
+| 2026-12-18 | Use `imageio-ffmpeg` fallback in `utils/audio.py` | Works out of the box on Windows without requiring global `ffmpeg` install | Requiring manual system `ffmpeg` PATH setup |
+| 2026-12-18 | Explicit `load_dotenv(..., override=False)` in `config.py` | `pydantic-settings` alone does not populate `os.environ` for `boto3` | Relying solely on shell exports or `pydantic-settings` |
+
+## Known limitations
+
+- **Vagueness is preserved, not resolved:** Quantities like `"thoda sa"` remain qualitative unless visual evidence provides a bounded estimate.
+- **Local vision is an honest stub:** In `VISION_PROVIDER=local` mode, `confidence=0.0` and no visual evidence is claimed (`recipe.html` displays `no visual analysis (local mode)`).
+- **AWS path unverified live:** All AWS code paths are unit-tested with stubs/fixtures and await live AWS verification behind `--i-want-aws`.
