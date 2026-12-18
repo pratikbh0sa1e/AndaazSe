@@ -1,0 +1,78 @@
+"""Audio extraction utilities using ffmpeg."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+from andaaz.errors import ProviderError
+from andaaz.logging_conf import get_logger
+
+logger = get_logger("utils.audio")
+
+
+def resolve_ffmpeg() -> str:
+    """Locate ffmpeg executable from PATH or imageio-ffmpeg."""
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    try:
+        import imageio_ffmpeg
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:
+        raise ProviderError(
+            service="audio",
+            code="FFmpegNotFound",
+            retryable=False,
+            message="Neither system ffmpeg nor imageio-ffmpeg is available.",
+        ) from exc
+
+
+def extract_audio(video_path: Path, out_dir: Path) -> Path:
+    """Extract 16kHz mono PCM WAV audio from a video file."""
+    if not video_path.exists():
+        raise ProviderError(
+            service="audio",
+            code="VideoNotFound",
+            retryable=False,
+            message=f"Video file does not exist: {video_path}",
+        )
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    audio_path = out_dir / "audio.wav"
+    ffmpeg_exe = resolve_ffmpeg()
+
+    cmd = [
+        ffmpeg_exe,
+        "-y",
+        "-i",
+        str(video_path),
+        "-vn",
+        "-acodec",
+        "pcm_s16le",
+        "-ar",
+        "16000",
+        "-ac",
+        "1",
+        str(audio_path),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0 or not audio_path.exists():
+        raise ProviderError(
+            service="audio",
+            code="FFmpegFailed",
+            retryable=False,
+            message=proc.stderr.strip()[-400:],
+        )
+
+    size_bytes = audio_path.stat().st_size
+    logger.info(
+        "audio_extracted",
+        extra={
+            "stage": "stt",
+            "extra_data": {"audio_path": str(audio_path), "bytes": size_bytes},
+        },
+    )
+    return audio_path
