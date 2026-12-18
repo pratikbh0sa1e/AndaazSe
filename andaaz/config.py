@@ -1,0 +1,109 @@
+"""Typed application configuration and startup validation."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal
+
+import boto3
+from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from andaaz.errors import ConfigError
+from andaaz.logging_conf import get_logger
+
+logger = get_logger("config")
+
+
+class Settings(BaseSettings):
+    """Environment-driven settings for Andaaz Se."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    stt_provider: Literal["aws", "local"] = "aws"
+    vision_provider: Literal["aws", "local"] = "aws"
+    llm_provider: Literal["bedrock", "local"] = "bedrock"
+    storage_provider: Literal["s3", "local"] = "s3"
+    agent_provider: Literal["strands", "local"] = "strands"
+    allow_fallback: bool = False
+
+    aws_region: str = "ap-south-1"
+    andaaz_bucket: str = ""
+    bedrock_llm_model_id: str = ""
+    bedrock_vision_model_id: str = ""
+
+    transcribe_mode: Literal["hi", "multi", "auto"] = "hi"
+    transcribe_language_options: str = "hi-IN,en-IN"
+
+    whisper_model: str = "small"
+    whisper_device: str = "cpu"
+    data_dir: Path = Field(default=Path("./data"))
+
+    log_level: str = "INFO"
+    log_file: Path = Field(default=Path("./logs/andaaz.log"))
+    log_max_bytes: int = 5_242_880
+    log_backup_count: int = 3
+
+    vision_max_workers: int = 4
+    frame_interval_s: int = 8
+    max_frames: int = 40
+
+    def uses_aws(self) -> bool:
+        """Return True if any configured provider requires AWS."""
+        return (
+            self.stt_provider == "aws"
+            or self.vision_provider == "aws"
+            or self.llm_provider == "bedrock"
+            or self.storage_provider == "s3"
+        )
+
+    @property
+    def language_options_list(self) -> list[str]:
+        """Parse comma-separated Transcribe language options."""
+        return [
+            item.strip() for item in self.transcribe_language_options.split(",") if item.strip()
+        ]
+
+
+def _is_placeholder(value: str) -> bool:
+    stripped = value.strip()
+    return not stripped or (stripped.startswith("<") and stripped.endswith(">"))
+
+
+def validate_startup(settings: Settings, sts_client: Any | None = None) -> str | None:
+    """Validate required config and verify AWS credentials when AWS providers are active."""
+    if not settings.uses_aws():
+        return None
+
+    if _is_placeholder(settings.aws_region):
+        raise ConfigError("AWS_REGION must be set when using AWS providers.")
+
+    if (settings.storage_provider == "s3" or settings.stt_provider == "aws") and _is_placeholder(
+        settings.andaaz_bucket
+    ):
+        raise ConfigError("ANDAAZ_BUCKET must be set when using S3 or AWS Transcribe.")
+
+    if settings.vision_provider == "aws" and _is_placeholder(settings.bedrock_vision_model_id):
+        raise ConfigError("BEDROCK_VISION_MODEL_ID must be set when VISION_PROVIDER=aws.")
+
+    if settings.llm_provider == "bedrock" and _is_placeholder(settings.bedrock_llm_model_id):
+        raise ConfigError("BEDROCK_LLM_MODEL_ID must be set when LLM_PROVIDER=bedrock.")
+
+    client = sts_client or boto3.client("sts", region_name=settings.aws_region)
+    try:
+        identity = client.get_caller_identity()
+    except (NoCredentialsError, ClientError, BotoCoreError) as exc:
+        raise ConfigError(f"AWS credential check failed: {exc}") from exc
+
+    account = str(identity.get("Account", ""))
+    masked = f"****{account[-4:]}" if len(account) >= 4 else "****"
+    logger.info(
+        "aws_credentials_verified",
+        extra={"extra_data": {"account": masked, "region": settings.aws_region}},
+    )
+    return masked
