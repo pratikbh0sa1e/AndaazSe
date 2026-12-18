@@ -1,43 +1,68 @@
 # Andaaz Se
 
-**Andaaz Se** transcribes a grandmother's (Dadi's) Hinglish cooking video, optionally analyzes sampled video frames, and outputs a beginner-friendly recipe (`recipe.json` + `recipe.html`) that **preserves vague quantities** (`"thoda sa"`, `"andaza se"`, `"chutki bhar"`) with flagged uncertainty instead of inventing gram or milliliter numbers.
+**Andaaz Se** turns a grandmother's (Dadi's) Hinglish cooking video into a beginner-friendly recipe (`recipe.json`, `recipe.html`, and a React UI) that **preserves vague quantities** (`"thoda sa"`, `"andaza se"`, `"chutki bhar"`) with explicit uncertainty badges instead of inventing gram or milliliter numbers.
+
+> Architecture single source of truth: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## Architecture
 
 ```
-  Video (.mp4)
-     ├──► Audio (16kHz WAV, ffmpeg) ──► STTProvider (local: faster-whisper | aws: Transcribe)
-     │                                        │
-     └──► Frames (1/8s, <=1024px)  ──► VisionProvider (local: stub | aws: Bedrock Claude)
-                                              │
-                                              ▼
-                                      AgentProvider (local: rule-based | strands: Bedrock)
-                                              │
-                                              ▼
-                                    repair_uncertainties() + Recipe validator
-                                              │
-                                              ▼
-                                   recipe.json  +  recipe.html (self-contained)
+  Video (.mp4/.mov/.mkv/.webm)
+     ├──► Audio (16kHz WAV, ffmpeg) ──► STTProvider (local: Whisper | aws: Transcribe) ──┐
+     │                                                                                    ▼
+     └──► Frames (1/8s, <=1024px)   ──► VisionProvider (local: stub | aws: Bedrock) ──► AgentProvider
+                                                                                          │
+                                                                                          ▼
+                                                                          repair_uncertainties() + Recipe
+                                                                                          │
+                                                                                          ▼
+                                                                   recipe.json + recipe.html ──► FastAPI ──► React UI
 ```
+
+## Where AWS Fits
+
+- **Amazon S3 (`storage_s3.py`):** Privately stores extracted `audio.wav`, sampled `frames/*.jpg`, and `recipe.json` under `jobs/<job_id>/` with `tenacity` retries.
+- **Amazon Transcribe (`stt_aws.py`):** Transcribes Hinglish speech (`hi-IN` default, `multi`/`auto` optional) and groups word timestamps into `Segment`s.
+- **Amazon Bedrock (`vision_aws.py`):** Analyzes sampled frames concurrently via Bedrock `converse()` using Claude vision models.
+- **Strands Agents SDK (`agent_strands.py`):** Orchestrates `BedrockModel` + `get_transcript`, `get_visual`, and `flag_uncertainty` tools to produce a structured `Recipe`.
+
+*(AWS paths are implemented and unit-tested with stubs/fixtures, and are currently gated behind `--i-want-aws` / explicit provider env vars; see [docs/AWS_SWITCH.md](docs/AWS_SWITCH.md).)*
 
 ## Run Locally (Windows PowerShell)
 
+### 1. Backend + Built Frontend (Single Command)
+
 ```powershell
-# 1. Install dependencies (including local faster-whisper)
-uv sync --extra dev --extra local
-
-# 2. Copy env template (defaults to local providers)
+cd backend
 Copy-Item .env.example .env
+uv sync --extra dev --extra local
+uv run andaaz-check
+uv run andaaz-serve
+```
 
-# 3. Run tests and linter
-uv run --no-sync pytest -q
-uv run --no-sync ruff check .
+Open `http://localhost:8000` (when `frontend/dist` exists, FastAPI serves it at `/`).
 
-# 4. Run the local pipeline on your video
-uv run --no-sync andaaz-pipeline --video data/sample.mp4 --out out/local-demo
+### 2. Frontend Dev Server (Hot Reload)
 
-# 5. Tail structured JSON logs
-uv run --no-sync andaaz-tail-logs
+```powershell
+cd frontend
+npm install
+npm run check
+npm run dev
+```
+
+Vite proxies `/api` requests to `http://localhost:8000` (with `uv run andaaz-serve` running in a second PowerShell window).
+
+### 3. CLI Pipeline & AWS Switch
+
+```powershell
+cd backend
+uv run andaaz-pipeline --video data/sample.mp4 --out out/local-demo
+uv run andaaz-tail-logs
+# After enabling AWS credentials, bucket, and Bedrock access (see docs/AWS_SWITCH.md):
+uv run andaaz-preflight --i-want-aws
+uv run andaaz-demo-aws
+uv run andaaz-evidence <job_id>
 ```
 
 ## Environment Variables
@@ -45,29 +70,60 @@ uv run --no-sync andaaz-tail-logs
 | Variable | Default | Description |
 |---|---|---|
 | `STT_PROVIDER` | `local` | `local` (faster-whisper) or `aws` (Amazon Transcribe) |
-| `VISION_PROVIDER` | `local` | `local` (honest stub) or `aws` (Bedrock Claude) |
+| `VISION_PROVIDER` | `local` | `local` (stub) or `aws` (Bedrock Claude) |
 | `LLM_PROVIDER` | `local` | `local` or `bedrock` |
 | `STORAGE_PROVIDER` | `local` | `local` (`DATA_DIR/storage`) or `s3` |
 | `AGENT_PROVIDER` | `local` | `local` (rule-based) or `strands` (Strands Agents SDK) |
 | `ALLOW_FALLBACK` | `false` | Fall back to `local` on AWS `ProviderError` |
-| `AWS_REGION` | `ap-south-1` | AWS region for STS, S3, Transcribe, Bedrock |
-| `ANDAAZ_BUCKET` | `""` | Private S3 bucket name (required when using S3/Transcribe) |
+| `AWS_ACCESS_KEY_ID` | `""` | AWS access key (keep empty in `.env.example`) |
+| `AWS_SECRET_ACCESS_KEY` | `""` | AWS secret key (keep empty in `.env.example`) |
+| `AWS_DEFAULT_REGION` | `ap-south-1` | Region read by `boto3` |
+| `AWS_REGION` | `ap-south-1` | Region for STS, S3, Transcribe, Bedrock |
+| `ANDAAZ_BUCKET` | `""` | Private S3 bucket name |
 | `BEDROCK_LLM_MODEL_ID` | `""` | Verified Bedrock inference-profile/model ID |
 | `BEDROCK_VISION_MODEL_ID` | `""` | Verified Bedrock vision inference-profile/model ID |
 | `TRANSCRIBE_MODE` | `hi` | `hi` (`hi-IN`), `multi`, or `auto` |
-| `WHISPER_MODEL` | `small` | Local faster-whisper model (`small`, `large-v3` on GPU) |
+| `TRANSCRIBE_LANGUAGE_OPTIONS` | `hi-IN,en-IN` | Languages for `multi` / `auto` modes |
+| `WHISPER_MODEL` | `small` | Local faster-whisper model |
 | `WHISPER_DEVICE` | `cpu` | `cpu` or `cuda` |
-| `LOG_LEVEL` | `INFO` | Logging level |
-| `LOG_FILE` | `./logs/andaaz.log` | Rotating JSON log file (5MB x 3) |
-| `FRAME_INTERVAL_S` | `8` | Seconds between sampled frames |
+| `DATA_DIR` | `./data` | Uploaded videos and local storage root |
+| `OUT_DIR` | `./out` | Output `recipe.json`, `recipe.html`, `aws_evidence.md` |
+| `LOG_LEVEL` | `INFO` | Structured log level |
+| `LOG_FILE` | `./logs/andaaz.log` | Rotating JSON log file (5 MB x 3) |
+| `LOG_MAX_BYTES` | `5242880` | Max log file size before rotation |
+| `LOG_BACKUP_COUNT` | `3` | Rotated log backups retained |
+| `VISION_MAX_WORKERS` | `4` | Concurrent Bedrock vision worker threads |
+| `FRAME_INTERVAL_S` | `8` | Seconds between sampled video frames |
 | `MAX_FRAMES` | `40` | Maximum frames sampled per video |
+| `MAX_UPLOAD_MB` | `200` | Maximum multipart video upload size (MB) |
+
+## Sample Structured Log Line & Tailing
+
+```json
+{"ts": "2026-12-18T11:30:00.123456+00:00", "level": "INFO", "logger": "andaaz.pipeline", "msg": "pipeline_end", "job_id": "a1b2c3d4e5f6", "stage": "pipeline", "provider": "local+local+local", "duration_ms": 1420.5, "extra": {"segments": 6, "frames": 4, "events": 4, "steps": 6, "uncertainties": 3}}
+```
+
+Tail the last 40 formatted entries in PowerShell:
+
+```powershell
+cd backend
+uv run andaaz-tail-logs
+```
 
 ## Known Limitations
 
-- **Vague quantities are preserved by design:** Terms like `"thoda sa"` or `"andaza se"` are never converted into invented gram/ml values. When visual analysis is unavailable (`VISION_PROVIDER=local`), `recipe.html` explicitly displays `no visual analysis (local mode)` and sets `confidence="low"` with `evidence=None`.
-- **AWS path status:** AWS providers (`storage_s3.py`, `stt_aws.py`, `vision_aws.py`, `agent_strands.py`) are implemented and unit-tested with stubs/fixtures, but **unverified against live AWS** until credentials and model access are enabled (see [docs/AWS_SWITCH.md](docs/AWS_SWITCH.md)).
+- **Vague quantities are preserved, not resolved, by design:** `"thoda sa"` or `"andaza se"` never becomes a gram/ml number unless visual evidence supports an estimate in `Uncertainty.interpretation` (`confidence <= medium`).
+- **Local mode has no visual analysis:** `VISION_PROVIDER=local` returns `confidence=0.0` placeholder events and renders `no visual analysis (local mode)`.
+- **Live AWS execution is currently unverified:** Wait for AWS credentials, S3 bucket, and Bedrock model access to run `uv run andaaz-preflight --i-want-aws`.
 
-## Adding a Provider or Vague Term
+## How to Extend
 
-- **New vague term:** Add normalized variants and canonical term to `VAGUE_PATTERNS` in [andaaz/utils/vague.py](andaaz/utils/vague.py) and add a test case in [tests/test_vague.py](tests/test_vague.py).
-- **New provider:** Implement the corresponding `Protocol` in [andaaz/providers/base.py](andaaz/providers/base.py) (`STTProvider`, `VisionProvider`, `StorageProvider`, or `AgentProvider`) and wire it in [andaaz/providers/factory.py](andaaz/providers/factory.py).
+- **Add a provider:** Implement the matching `Protocol` in [backend/andaaz/providers/base.py](backend/andaaz/providers/base.py), register it in [backend/andaaz/providers/factory.py](backend/andaaz/providers/factory.py), and update [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **Add a vague term:** Add variants + canonical term to `VAGUE_PATTERNS` in [backend/andaaz/utils/vague.py](backend/andaaz/utils/vague.py) and add a test in [backend/tests/test_vague.py](backend/tests/test_vague.py).
+- **Add a pipeline stage:** Add a stage function in [backend/andaaz/pipeline.py](backend/andaaz/pipeline.py), add its literal name to `StageName` in [backend/andaaz/logging_conf.py](backend/andaaz/logging_conf.py), and update [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Commit Checklist
+
+- [ ] `cd backend; uv run andaaz-check` passes
+- [ ] `cd frontend; npm run check` passes
+- [ ] Did this change affect `docs/ARCHITECTURE.md`? (If yes, updated in the same commit)

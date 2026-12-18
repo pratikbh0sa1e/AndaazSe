@@ -123,3 +123,10 @@ def cmd_serve() -> None:
 
     load_settings()
     uvicorn.run("andaaz.api.main:app", host="0.0.0.0", port=8000, reload=False)
+
+
+def cmd_evidence() -> None:
+    """Print and write AWS evidence for a job_id."""
+    from scripts.aws_evidence import main
+
+    raise SystemExit(main(sys.argv[1:]))
