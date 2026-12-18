@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from andaaz.config import Settings, load_settings
+from andaaz.config import BACKEND_ROOT, Settings, load_settings
 from andaaz.logging_conf import setup_logging
 from andaaz.pipeline import process
 from andaaz.utils.correlation import job_context
@@ -16,19 +16,28 @@ from andaaz.utils.correlation import job_context
 
 def cmd_test() -> None:
     """Run pytest test suite."""
-    raise SystemExit(subprocess.call([sys.executable, "-m", "pytest", "-q", *sys.argv[1:]]))
+    raise SystemExit(
+        subprocess.call(
+            [sys.executable, "-m", "pytest", "-q", *sys.argv[1:]],
+            cwd=BACKEND_ROOT,
+        )
+    )
 
 
 def cmd_lint() -> None:
     """Run ruff check and format check."""
-    rc1 = subprocess.call([sys.executable, "-m", "ruff", "check", "."])
-    rc2 = subprocess.call([sys.executable, "-m", "ruff", "format", "--check", "."])
+    rc1 = subprocess.call([sys.executable, "-m", "ruff", "check", "."], cwd=BACKEND_ROOT)
+    rc2 = subprocess.call(
+        [sys.executable, "-m", "ruff", "format", "--check", "."],
+        cwd=BACKEND_ROOT,
+    )
     raise SystemExit(rc1 or rc2)
 
 
 def cmd_tail_logs() -> None:
     """Pretty-print the last 40 lines of logs/andaaz.log."""
-    log_path = Path(os.environ.get("LOG_FILE", "logs/andaaz.log"))
+    default_log = BACKEND_ROOT / "logs" / "andaaz.log"
+    log_path = Path(os.environ.get("LOG_FILE", str(default_log)))
     if not log_path.exists():
         print(f"No log file found at {log_path}")
         return
@@ -64,11 +73,12 @@ def cmd_demo_local() -> None:
     setup_logging(level=settings.log_level, log_file=settings.log_file)
     with job_context():
         recipe = process(
-            video_path=Path("data/sample.mp4"),
-            out_dir=Path("out/local-demo"),
+            video_path=settings.data_dir / "sample.mp4",
+            out_dir=settings.out_dir / "local-demo",
             settings=settings,
         )
-    print(f"Local demo complete: out/local-demo/recipe.html (job={recipe.job_id})")
+    out_html = settings.out_dir / "local-demo" / "recipe.html"
+    print(f"Local demo complete: {out_html} (job={recipe.job_id})")
 
 
 def cmd_demo_aws() -> None:
@@ -77,11 +87,13 @@ def cmd_demo_aws() -> None:
     setup_logging(level=settings.log_level, log_file=settings.log_file)
     with job_context():
         recipe = process(
-            video_path=Path("data/sample.mp4"),
-            out_dir=Path("out/aws-demo"),
+            video_path=settings.data_dir / "sample.mp4",
+            out_dir=settings.out_dir / "aws-demo",
             settings=settings,
         )
-    print(f"AWS demo complete: out/aws-demo/recipe.html (job={recipe.job_id})")
+    print(
+        f"AWS demo complete: {settings.out_dir / 'aws-demo' / 'recipe.html'} (job={recipe.job_id})"
+    )
 
 
 def cmd_preflight() -> None:

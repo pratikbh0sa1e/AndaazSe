@@ -16,6 +16,9 @@ from andaaz.logging_conf import get_logger
 
 logger = get_logger("config")
 
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = BACKEND_ROOT.parent
+
 
 class Settings(BaseSettings):
     """Environment-driven settings for Andaaz Se."""
@@ -43,10 +46,11 @@ class Settings(BaseSettings):
 
     whisper_model: str = "small"
     whisper_device: str = "cpu"
-    data_dir: Path = Field(default=Path("./data"))
+    data_dir: Path = Field(default_factory=lambda: BACKEND_ROOT / "data")
+    out_dir: Path = Field(default_factory=lambda: BACKEND_ROOT / "out")
 
     log_level: str = "INFO"
-    log_file: Path = Field(default=Path("./logs/andaaz.log"))
+    log_file: Path = Field(default_factory=lambda: BACKEND_ROOT / "logs" / "andaaz.log")
     log_max_bytes: int = 5_242_880
     log_backup_count: int = 3
 
@@ -71,12 +75,23 @@ class Settings(BaseSettings):
         ]
 
 
-def load_settings(env_file: Path | str = ".env") -> Settings:
+def _resolve_env_file(env_file: Path | str | None) -> Path | None:
+    if env_file is not None:
+        candidate = Path(env_file)
+        return candidate if candidate.exists() else None
+    for candidate in (Path.cwd() / ".env", BACKEND_ROOT / ".env", REPO_ROOT / ".env"):
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def load_settings(env_file: Path | str | None = None) -> Settings:
     """Load .env into process environment (for boto3) and return validated Settings."""
-    env_path = Path(env_file)
-    if env_path.exists():
+    env_path = _resolve_env_file(env_file)
+    if env_path is not None:
         load_dotenv(dotenv_path=env_path, override=False)
-    return Settings(_env_file=env_path) if env_path.exists() else Settings()
+        return Settings(_env_file=env_path)
+    return Settings()
 
 
 def _is_placeholder(value: str) -> bool:

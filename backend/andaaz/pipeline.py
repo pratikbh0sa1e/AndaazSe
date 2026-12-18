@@ -87,7 +87,7 @@ def process(
             )  # pragma: no cover
 
     job_id = active_job
-    target_dir = out_dir or Path("out") / job_id
+    target_dir = out_dir or (cfg.out_dir / job_id)
     target_dir.mkdir(parents=True, exist_ok=True)
 
     providers: dict[str, str] = {

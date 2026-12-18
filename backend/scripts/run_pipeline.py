@@ -34,7 +34,7 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     with job_context() as job_id:
-        out_dir = args.out or Path("out") / job_id
+        out_dir = args.out or (settings.out_dir / job_id)
         recipe = process(video_path=args.video, out_dir=out_dir, settings=settings)
         print(f"Job ID: {recipe.job_id}")
         print(f"Recipe: {recipe.name}")
