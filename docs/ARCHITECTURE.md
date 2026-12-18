@@ -117,6 +117,10 @@ All variables defined in `backend/.env.example`:
 | 2026-12-18 | Vite `/api` proxy in dev + FastAPI static `frontend/dist` in `andaaz-serve` | Zero-CORS dev workflow and single-command local full-stack run | Configuring permissive wildcard CORS headers |
 | 2026-12-18 | Enforce ruff `C901 <= 10`, `ARG`, `SIM` and `mypy --strict` on core modules | Keep pipeline/API small, readable, and free of drift | Unchecked helper growth and untyped boundaries |
 | 2026-12-18 | Part 9C: Retry Strands structured output up to 3 attempts on `ValidationError` | Recovers from occasional malformed LLM output with corrective prompt | Failing immediately on the first invalid schema response |
+| 2026-12-18 | Keep `faster-whisper` `small` as local STT default | Bake-off on 30s slice: `tiny` hallucinated (`19.74s`/`0.66x`), `base` mixed Urdu+Roman (`4.42s`/`0.15x`), `small` gave cleanest Hindi/Hinglish (`29.13s`–`88.10s`); `beam=5` also beat `beam=1` on `33–41s` (`10.09s` vs `54.88s` loop) | Switching default to `tiny` or `base` |
+| 2026-12-18 | Use `compute_type="int8"` and `vad_filter=True` on CPU | Avoids `ctranslate2` `float32` fallback; `117–148s` test showed VAD (`61.88s` tuned vs `87.41s` off) saves time while preserving real speech when tuned | Leaving default `float32` CPU compute or disabling VAD globally |
+| 2026-12-18 | Reject clip-specific ASR-repair dictionaries | Hardcoding garbled tokens (e.g. `तोरे से`, `लगबबक`) overfits one video and hides STT errors; canonical `qty` + fuzzy match flagged `evidence="transcript may be garbled"` stays honest | Adding per-clip typo entries to `vague.py` / `agent_local.py` |
+| 2026-12-18 | Defer Part 9B (SQLite `JobStore`) until after AWS switch | In-memory thread-safe `JobStore` is sufficient for single-process local/demo runs while AWS integration takes priority | Blocking demo/AWS switch on SQLite persistence migration |
 
 ## Known limitations
 
