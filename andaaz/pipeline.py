@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
 
-from andaaz.config import Settings, validate_startup
+from andaaz.config import Settings, load_settings, validate_startup
 from andaaz.errors import ConfigError, ProviderError
 from andaaz.logging_conf import get_logger, log_stage
 from andaaz.providers.agent_local import LocalAgentProvider
@@ -67,7 +67,7 @@ def process(
     agent: AgentProvider | None = None,
 ) -> Recipe:
     """Process a cooking video into recipe.json and recipe.html, returning the validated Recipe."""
-    cfg = settings or Settings()
+    cfg = settings or load_settings()
 
     active_job = get_job_id()
     if active_job is None:

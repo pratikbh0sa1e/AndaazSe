@@ -61,6 +61,10 @@ def test_validate_startup_masks_account_id() -> None:
         {"UserId": "U1", "Account": "123456789012", "Arn": "arn:aws:iam::123456789012:root"},
     )
     settings = Settings(
+        stt_provider="aws",
+        vision_provider="aws",
+        llm_provider="bedrock",
+        storage_provider="s3",
         andaaz_bucket="my-bucket",
         bedrock_llm_model_id="m1",
         bedrock_vision_model_id="m2",

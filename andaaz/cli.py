@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from andaaz.config import Settings
+from andaaz.config import Settings, load_settings
 from andaaz.logging_conf import setup_logging
 from andaaz.pipeline import process
 from andaaz.utils.correlation import job_context
@@ -73,7 +73,7 @@ def cmd_demo_local() -> None:
 
 def cmd_demo_aws() -> None:
     """Run AWS demo against data/sample.mp4 -> out/aws-demo."""
-    settings = Settings()
+    settings = load_settings()
     setup_logging(level=settings.log_level, log_file=settings.log_file)
     with job_context():
         recipe = process(

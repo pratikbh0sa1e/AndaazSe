@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
+from dotenv import load_dotenv
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -68,6 +69,14 @@ class Settings(BaseSettings):
         return [
             item.strip() for item in self.transcribe_language_options.split(",") if item.strip()
         ]
+
+
+def load_settings(env_file: Path | str = ".env") -> Settings:
+    """Load .env into process environment (for boto3) and return validated Settings."""
+    env_path = Path(env_file)
+    if env_path.exists():
+        load_dotenv(dotenv_path=env_path, override=False)
+    return Settings(_env_file=env_path) if env_path.exists() else Settings()
 
 
 def _is_placeholder(value: str) -> bool:

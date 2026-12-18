@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from andaaz.config import Settings
+from andaaz.config import load_settings
 from andaaz.logging_conf import setup_logging
 from andaaz.pipeline import process
 from andaaz.utils.correlation import job_context
@@ -25,7 +25,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    settings = Settings()
+    settings = load_settings()
     setup_logging(
         level=settings.log_level,
         log_file=settings.log_file,
