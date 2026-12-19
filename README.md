@@ -2,7 +2,7 @@
 
 **Andaaz Se** turns a grandmother's (Dadi's) Hinglish cooking video into a beginner-friendly recipe (`recipe.json`, `recipe.html`, and a React UI) that **preserves vague quantities** (`"thoda sa"`, `"andaza se"`, `"chutki bhar"`) with explicit uncertainty badges instead of inventing gram or milliliter numbers.
 
-> Architecture single source of truth: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+See the [progress tracker](docs/progress-tracker.md), [local benchmark results](docs/LOCAL_BENCHMARKS.md) and [architecture](docs/ARCHITECTURE.md).
 
 ## Screenshots
 
