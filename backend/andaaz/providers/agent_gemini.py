@@ -74,11 +74,14 @@ Return ONLY a single JSON object matching this schema:
 }
 
 Rules:
+- Extract EVERY cooking action sentence from the transcript into `steps` in chronological order.
+  Do NOT skip steps just because ASR spelling is noisy (e.g. phonetic Hindi typos); write a clear
+  English instruction while keeping Dadi's exact raw transcript line untouched in `spoken`.
+- Extract EVERY ingredient and cooking tool mentioned anywhere in the transcript.
 - NEVER invent gram/ml numbers for vague quantities.
-- Keep Dadi's original wording in `spoken`.
 - Flag every vague term (thoda, andaza, kuch, chutki, lagbhag, swad anusar, jitna chahiye)
   with an Uncertainty.
-- Only include action sentences in `steps`; put intro/greeting sentences in `intro`.
+- Put greeting/hook sentences in `intro`, and closing CTA sentences in `notes`, not in `steps`.
 - If visual events are empty or marked "local stub", set `evidence` to null.
 """
 
@@ -124,6 +127,7 @@ class GeminiAgentProvider:
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
                 "temperature": 0.1,
+                "maxOutputTokens": 4096,
                 "responseMimeType": "application/json",
             },
         }
@@ -169,7 +173,9 @@ class GeminiAgentProvider:
     ) -> Recipe:
         """Call Gemini with JSON mode, retry once on validation failure, and repair."""
         api_key = _resolve_api_key(self.settings)
+        sentences = build_sentences(segments)
         prompt = _build_user_prompt(segments, events)
+        min_expected_steps = max(3, len(sentences) // 4) if len(sentences) >= 6 else 1
         total_in = 0
         total_out = 0
         last_error: Exception | None = None
@@ -187,6 +193,11 @@ class GeminiAgentProvider:
                 try:
                     data = json.loads(raw_text)
                     draft = DraftRecipe.model_validate(data)
+                    if attempt < MAX_JSON_ATTEMPTS and len(draft.steps) < min_expected_steps:
+                        raise ValueError(
+                            f"Only {len(draft.steps)} steps extracted from {len(sentences)} "
+                            "sentences; include all cooking actions and ingredients."
+                        )
                     draft.job_id = job_id
                     draft.providers = providers
                     recipe = repair_uncertainties(draft)
@@ -202,8 +213,8 @@ class GeminiAgentProvider:
                         extra={"stage": "agent", "extra_data": {"attempt": attempt}},
                     )
                     prompt = (
-                        f"{prompt}\n\nYour previous JSON failed validation: {exc}. "
-                        "Return ONLY valid JSON matching the schema."
+                        f"{prompt}\n\nYour previous JSON was incomplete or invalid: {exc}. "
+                        "Return ONLY valid JSON covering ALL cooking actions and ingredients."
                     )
 
         raise ProviderError(

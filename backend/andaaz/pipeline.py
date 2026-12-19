@@ -283,6 +283,11 @@ def process(
         audio_path = extract_audio(video_path, job_out_dir)
         frames = sample_frames(video_path, job_out_dir, resolved_settings, resolved, active_job)
         segments = transcribe(audio_path, resolved_settings, resolved, active_job)
+        transcript_lines = [f"[{s.start:6.2f}s - {s.end:6.2f}s] {s.text}" for s in segments]
+        (job_out_dir / "transcript.txt").write_text(
+            "\n".join(transcript_lines) + ("\n" if transcript_lines else ""),
+            encoding="utf-8",
+        )
         vision_result = describe_frames(frames, resolved_settings, resolved, active_job)
         recipe = build_recipe(segments, vision_result, resolved_settings, resolved, active_job)
         write_outputs(recipe, job_out_dir, resolved_settings, resolved, active_job)

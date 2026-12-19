@@ -126,3 +126,58 @@ def test_gemini_uses_header_auth_and_retries_invalid_json() -> None:
     assert recipe.name == "Dadi's Gajar Ka Halwa"
     assert recipe.ingredients[0].uncertainties[0].term == "thoda"
     assert recipe.steps[0].uncertainties[0].term == "thoda"
+
+
+def test_gemini_retries_when_steps_under_cover_long_transcript() -> None:
+    calls = 0
+    sparse = json.dumps(
+        {
+            "name": "Sparse",
+            "ingredients": [],
+            "steps": [{"step_number": 1, "instruction": "Peel.", "spoken": "Peel"}],
+        }
+    )
+    full = json.dumps(
+        {
+            "name": "Full Halwa",
+            "ingredients": [{"item": "Gajar", "qty": "1 kg", "quantity_kind": "exact"}],
+            "steps": [
+                {"step_number": 1, "instruction": "Wash carrots.", "spoken": "s1"},
+                {"step_number": 2, "instruction": "Cook in cooker.", "spoken": "s2"},
+                {"step_number": 3, "instruction": "Add milk and sugar.", "spoken": "s3"},
+            ],
+        }
+    )
+
+    class _MockClient:
+        def post(self, url: str, headers: dict[str, str], json: dict[str, object]) -> _FakeResp:
+            nonlocal calls
+            del url, headers, json
+            calls += 1
+            return _FakeResp(
+                200,
+                {
+                    "candidates": [
+                        {"content": {"parts": [{"text": sparse if calls == 1 else full}]}}
+                    ],
+                    "usageMetadata": {"promptTokenCount": 50, "candidatesTokenCount": 50},
+                },
+            )
+
+    segs = [Segment(start=float(i), end=float(i + 1), text=f"Step {i}") for i in range(8)]
+    settings = Settings(
+        stt_provider="local",
+        vision_provider="local",
+        llm_provider="gemini",
+        storage_provider="local",
+        agent_provider="gemini",
+        gemini_api_key="FAKE-KEY",
+    )
+    recipe = GeminiAgentProvider(settings=settings, http_client=_MockClient()).synthesize_recipe(
+        segments=segs,
+        events=[],
+        job_id="g03",
+        providers={"agent": "gemini"},
+    )
+    assert calls == 2
+    assert len(recipe.steps) == 3

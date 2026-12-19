@@ -156,6 +156,8 @@ def test_pipeline_end_to_end_with_fakes(monkeypatch, tmp_path: Path) -> None:
     total_unc = len(recipe.steps[0].uncertainties) + len(recipe.ingredients[0].uncertainties)
     assert total_unc >= 1
     assert (out_dir / "recipe.json").exists()
+    assert (out_dir / "transcript.txt").exists()
+    assert "Thoda sa ghee" in (out_dir / "transcript.txt").read_text(encoding="utf-8")
     html_text = (out_dir / "recipe.html").read_text(encoding="utf-8")
     assert "Providers:" in html_text
     assert "badge-low" in html_text
