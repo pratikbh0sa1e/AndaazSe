@@ -1,8 +1,28 @@
-import type { Recipe } from "../types";
-import { Footer } from "./Footer";
-import { IngredientList } from "./IngredientList";
-import { ProvidersBanner } from "./ProvidersBanner";
-import { StepCard } from "./StepCard";
+import { useState } from "react";
+import {
+  AlertTriangle,
+  BookOpen,
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Maximize2,
+  Printer,
+  Wrench,
+} from "lucide-react";
+import { getRecipeHtmlUrl } from "@/api";
+import { CookMode } from "@/components/CookMode";
+import { IngredientList } from "@/components/IngredientList";
+import { ProvidersBanner } from "@/components/ProvidersBanner";
+import { StepCard } from "@/components/StepCard";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useToast } from "@/components/ui/toast";
+import { countUncertainties } from "@/hooks/useRecentRecipes";
+import { recipeToPlainText } from "@/lib/formatRecipe";
+import type { Recipe } from "@/types";
 
 interface RecipeViewProps {
   recipe: Recipe;
@@ -10,37 +30,234 @@ interface RecipeViewProps {
 }
 
 export function RecipeView({ recipe, onReset }: RecipeViewProps) {
+  const { pushToast } = useToast();
+  const [stepFilter, setStepFilter] = useState<"all" | "uncertain">("all");
+  const [showOriginalPrimary, setShowOriginalPrimary] = useState(false);
+  const [cookModeOpen, setCookModeOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const totalEstimates = countUncertainties(recipe);
+  const uncertainStepsCount = recipe.steps.filter(
+    (s) => s.uncertainties.length > 0,
+  ).length;
+  const visibleSteps =
+    stepFilter === "uncertain"
+      ? recipe.steps.filter((s) => s.uncertainties.length > 0)
+      : recipe.steps;
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(recipeToPlainText(recipe));
+      setCopied(true);
+      pushToast("Recipe copied to clipboard", "success");
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      pushToast("Could not access clipboard", "error");
+    }
+  };
+
+  const handleDownloadJson = () => {
+    const blob = new Blob([JSON.stringify(recipe, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `andaaz-recipe-${recipe.job_id}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    pushToast("Downloaded recipe.json", "success");
+  };
+
   return (
-    <section aria-label="Generated recipe">
+    <div className="space-y-6">
       <ProvidersBanner providers={recipe.providers} />
 
-      <div className="title-bar">
-        <div>
-          <h1>{recipe.name}</h1>
-          <p className="subtitle">Servings: {recipe.servings ?? "As prepared by Dadi"}</p>
+      <Card className="p-6 sm:p-8">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {recipe.servings && (
+                <Badge variant="secondary">{recipe.servings}</Badge>
+              )}
+              <Badge variant="default">
+                {recipe.steps.length} steps
+              </Badge>
+              <Badge variant="warn">
+                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  {totalEstimates} estimates Dadi left to your judgement
+                </span>
+              </Badge>
+            </div>
+            <h1 className="font-[var(--font-heading)] text-2xl font-extrabold tracking-tight text-[var(--ink)] sm:text-3xl">
+              {recipe.name}
+            </h1>
+            {recipe.intro && recipe.intro.length > 0 && (
+              <p className="max-w-2xl text-sm leading-relaxed text-[var(--ink-muted)] sm:text-base">
+                {recipe.intro[0]}
+              </p>
+            )}
+          </div>
+
+          <div className="no-print flex flex-wrap items-center gap-2">
+            <Button
+              variant="default"
+              size="lg"
+              onClick={() => setCookModeOpen(true)}
+              disabled={recipe.steps.length === 0}
+            >
+              <Maximize2 className="h-4 w-4" aria-hidden="true" />
+              <span>Cook Mode</span>
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void handleCopy()}>
+              {copied ? (
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{copied ? "Copied" : "Copy"}</span>
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => window.print()}>
+              <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Print</span>
+            </Button>
+            <Button variant="outline" size="sm" onClick={handleDownloadJson}>
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>JSON</span>
+            </Button>
+            <Button variant="outline" size="sm" asChild>
+              <a
+                href={getRecipeHtmlUrl(recipe.job_id)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>HTML</span>
+              </a>
+            </Button>
+          </div>
         </div>
-        <button type="button" className="btn btn-secondary" onClick={onReset}>
-          Try another video
-        </button>
+      </Card>
+
+      <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
+        <aside className="space-y-6 lg:col-span-4">
+          <IngredientList ingredients={recipe.ingredients} />
+
+          {recipe.tools.length > 0 && (
+            <Card className="print-break-inside-avoid">
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Wrench className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+                  <span>Tools</span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-wrap gap-1.5">
+                {recipe.tools.map((tool, idx) => (
+                  <Badge key={`${tool}-${idx}`} variant="secondary">
+                    {tool}
+                  </Badge>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+
+          {recipe.notes.length > 0 && (
+            <Card className="print-break-inside-avoid">
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <BookOpen className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+                  <span>Dadi&apos;s Notes</span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <ul className="list-disc space-y-1.5 pl-4 text-sm text-[var(--ink-muted)]">
+                  {recipe.notes.map((note, idx) => (
+                    <li key={idx}>{note}</li>
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
+          )}
+        </aside>
+
+        <section aria-labelledby="steps-heading" className="space-y-4 lg:col-span-8">
+          <div className="no-print flex flex-wrap items-center justify-between gap-3">
+            <h2
+              id="steps-heading"
+              className="font-[var(--font-heading)] text-xl font-extrabold text-[var(--ink)]"
+            >
+              Steps
+            </h2>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Tabs
+                value={stepFilter}
+                onValueChange={(v) =>
+                  setStepFilter(v === "uncertain" ? "uncertain" : "all")
+                }
+              >
+                <TabsList>
+                  <TabsTrigger value="all">
+                    All ({recipe.steps.length})
+                  </TabsTrigger>
+                  <TabsTrigger value="uncertain">
+                    Dadi&apos;s estimates ({uncertainStepsCount})
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+
+              <Button
+                variant={showOriginalPrimary ? "default" : "outline"}
+                size="sm"
+                onClick={() => setShowOriginalPrimary((prev) => !prev)}
+                aria-pressed={showOriginalPrimary}
+              >
+                {showOriginalPrimary
+                  ? "Showing Dadi's words"
+                  : "Show Dadi's original words"}
+              </Button>
+            </div>
+          </div>
+
+          {visibleSteps.length === 0 ? (
+            <Card className="p-6 text-center text-sm text-[var(--ink-muted)]">
+              No steps match this filter.{" "}
+              <button
+                type="button"
+                onClick={() => setStepFilter("all")}
+                className="font-semibold text-[var(--accent)] underline cursor-pointer"
+              >
+                Show all steps
+              </button>
+            </Card>
+          ) : (
+            <div className="space-y-4">
+              {visibleSteps.map((step) => (
+                <StepCard
+                  key={step.step_number}
+                  step={step}
+                  showOriginalPrimary={showOriginalPrimary}
+                />
+              ))}
+            </div>
+          )}
+
+          <div className="no-print pt-2">
+            <Button variant="outline" onClick={onReset}>
+              Try another video
+            </Button>
+          </div>
+        </section>
       </div>
 
-      <div className="grid">
-        <IngredientList
-          ingredients={recipe.ingredients}
-          tools={recipe.tools}
-          notes={recipe.notes}
+      {cookModeOpen && (
+        <CookMode
+          recipeName={recipe.name}
+          steps={recipe.steps}
+          onClose={() => setCookModeOpen(false)}
         />
-
-        <main className="card">
-          <h2>Steps</h2>
-          {recipe.steps.map((step) => {
-            const firstEvidence = step.uncertainties.find((u) => u.evidence)?.evidence ?? undefined;
-            return <StepCard key={step.step_number} step={step} visualNote={firstEvidence} />;
-          })}
-        </main>
-      </div>
-
-      <Footer jobId={recipe.job_id} generatedAt={recipe.generated_at} />
-    </section>
+      )}
+    </div>
   );
 }

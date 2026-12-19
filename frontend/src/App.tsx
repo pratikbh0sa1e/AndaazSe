@@ -1,69 +1,182 @@
-import { useState } from "react";
-import { uploadVideo } from "./api";
-import { RecipeView } from "./components/RecipeView";
-import { StageStepper } from "./components/StageStepper";
-import { UploadDropzone } from "./components/UploadDropzone";
-import { useJob } from "./hooks/useJob";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { fetchHealth, fetchRecipe, uploadVideo } from "@/api";
+import { AppHeader } from "@/components/AppHeader";
+import { Footer } from "@/components/Footer";
+import { HowItWorks } from "@/components/HowItWorks";
+import { ProvidersBanner } from "@/components/ProvidersBanner";
+import { RecentRecipes } from "@/components/RecentRecipes";
+import { RecipeView } from "@/components/RecipeView";
+import { StageStepper } from "@/components/StageStepper";
+import { UploadDropzone } from "@/components/UploadDropzone";
+import { ToastProvider, useToast } from "@/components/ui/toast";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { useJob } from "@/hooks/useJob";
+import { useRecentRecipes } from "@/hooks/useRecentRecipes";
+import { useTheme } from "@/hooks/useTheme";
+import type { Recipe } from "@/types";
 
-export function App() {
+const AmbientBackdrop = lazy(() => import("@/components/AmbientBackdrop"));
+const BlurText = lazy(() => import("@/components/BlurText"));
+
+function AndaazAppContent() {
+  const { theme, toggleTheme } = useTheme();
+  const { pushToast } = useToast();
+  const { recent, addRecent, clearRecent } = useRecentRecipes();
+
   const [jobId, setJobId] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
+  const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
+  const [loadingRecentId, setLoadingRecentId] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const { job, pollError } = useJob(jobId);
+  const [healthProviders, setHealthProviders] = useState<Record<string, string>>({});
 
-  const handleUpload = async (file: File) => {
-    setUploading(true);
+  const { job, pollError, retryPolling } = useJob(jobId);
+  const activeRecipe = selectedRecipe ?? job?.recipe ?? null;
+
+  useEffect(() => {
+    fetchHealth()
+      .then((h) => setHealthProviders(h.providers))
+      .catch(() => {
+        // Health endpoint unavailable; banner stays hidden until job completes.
+      });
+  }, []);
+
+  useEffect(() => {
+    if (job?.status === "done" && job.recipe) {
+      addRecent(job.recipe);
+    }
+  }, [job, addRecent]);
+
+  const handleFileSelected = async (file: File) => {
     setUploadError(null);
+    setSelectedRecipe(null);
+    setUploadProgress(0);
     try {
-      const id = await uploadVideo(file);
+      const id = await uploadVideo(file, (pct) => setUploadProgress(pct));
       setJobId(id);
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : "Could not upload video.");
+      const msg = err instanceof Error ? err.message : "Upload failed.";
+      setUploadError(msg);
+      pushToast(msg, "error");
     } finally {
-      setUploading(false);
+      setUploadProgress(null);
     }
   };
 
-  const resetAll = () => {
+  const handleSelectRecent = async (id: string) => {
+    setLoadingRecentId(id);
+    try {
+      const recipe = await fetchRecipe(id);
+      setJobId(null);
+      setSelectedRecipe(recipe);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not load saved recipe.";
+      pushToast(msg, "error");
+    } finally {
+      setLoadingRecentId(null);
+    }
+  };
+
+  const handleReset = () => {
     setJobId(null);
+    setSelectedRecipe(null);
+    setUploadProgress(null);
     setUploadError(null);
   };
 
-  const activeError = uploadError ?? pollError ?? (job?.status === "failed" ? job.error : null);
+  const failureMessage =
+    job?.status === "failed"
+      ? (job.error ?? "Pipeline failed.")
+      : pollError;
+
+  const isProcessing = Boolean(jobId) && !activeRecipe;
 
   return (
-    <div className="page">
-      <header className="title-bar">
-        <div>
-          <h1>Andaaz Se</h1>
-          <p className="subtitle">
-            Dadi&apos;s Hinglish cooking recipes &mdash; honest uncertainty, never invented numbers.
-          </p>
-        </div>
-      </header>
+    <div className="relative flex min-h-screen flex-col">
+      <Suspense fallback={null}>
+        <AmbientBackdrop />
+      </Suspense>
 
-      {activeError && (
-        <div className="card error-box" role="alert">
-          <h2>Something went wrong</h2>
-          <p>{activeError}</p>
-          <button type="button" className="btn" onClick={resetAll}>
-            Try another video
-          </button>
-        </div>
-      )}
+      <AppHeader
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        showReset={isProcessing || Boolean(activeRecipe)}
+        onReset={handleReset}
+      />
 
-      {!jobId && !activeError && (
-        <UploadDropzone onUpload={(f) => void handleUpload(f)} uploading={uploading} />
-      )}
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 sm:py-10">
+        {activeRecipe ? (
+          <RecipeView recipe={activeRecipe} onReset={handleReset} />
+        ) : isProcessing && jobId ? (
+          <StageStepper
+            jobId={jobId}
+            stage={job?.stage ?? "queued"}
+            status={job?.status}
+            errorMessage={failureMessage}
+            onCancel={handleReset}
+            onRetryPolling={retryPolling}
+          />
+        ) : (
+          <div className="space-y-8">
+            <section className="space-y-4">
+              <ProvidersBanner providers={healthProviders} />
+              <div className="space-y-2 pt-2">
+                <h1 className="font-[var(--font-heading)] text-[clamp(1.85rem,3.5vw,2.75rem)] font-extrabold leading-tight tracking-tight text-[var(--ink)]">
+                  <Suspense fallback="Turn Dadi's cooking videos into honest recipes">
+                    <BlurText
+                      text="Turn Dadi's cooking videos into honest recipes"
+                      delay={45}
+                      animateBy="words"
+                      direction="bottom"
+                      trigger="load"
+                    />
+                  </Suspense>
+                </h1>
+                <p className="max-w-2xl text-base text-[var(--ink-muted)] sm:text-lg">
+                  Upload a Hinglish cooking clip. We transcribe Dadi&apos;s instructions, analyse cooking frames, and{" "}
+                  <strong className="font-semibold text-[var(--ink)]">
+                    preserve vague quantities
+                  </strong>{" "}
+                  like <em>&ldquo;thoda sa&rdquo;</em> and <em>&ldquo;andaza se&rdquo;</em> instead of inventing numbers.
+                </p>
+              </div>
+            </section>
 
-      {jobId && !activeError && (!job || (job.status !== "done" && job.status !== "failed")) && (
-        <StageStepper stage={job?.stage ?? "queued"} />
-      )}
+            <UploadDropzone
+              onFileSelected={(f) => void handleFileSelected(f)}
+              disabled={uploadProgress !== null}
+              uploadProgress={uploadProgress}
+              errorMessage={uploadError}
+            />
 
-      {job?.status === "done" && job.recipe && (
-        <RecipeView recipe={job.recipe} onReset={resetAll} />
-      )}
+            <HowItWorks theme={theme} />
+
+            <RecentRecipes
+              items={recent}
+              onSelect={(id) => void handleSelectRecent(id)}
+              onClear={clearRecent}
+              loadingId={loadingRecentId}
+            />
+          </div>
+        )}
+      </main>
+
+      <Footer
+        jobId={activeRecipe?.job_id ?? jobId}
+        providers={activeRecipe?.providers ?? healthProviders}
+        generatedAt={activeRecipe?.generated_at}
+      />
     </div>
+  );
+}
+
+export function App() {
+  return (
+    <TooltipProvider>
+      <ToastProvider>
+        <AndaazAppContent />
+      </ToastProvider>
+    </TooltipProvider>
   );
 }
 
