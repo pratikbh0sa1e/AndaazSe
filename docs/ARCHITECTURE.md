@@ -121,6 +121,7 @@ All variables defined in `backend/.env.example`:
 | 2026-12-18 | Use `compute_type="int8"` and `vad_filter=True` on CPU | Avoids `ctranslate2` `float32` fallback; `117–148s` test showed VAD (`61.88s` tuned vs `87.41s` off) saves time while preserving real speech when tuned | Leaving default `float32` CPU compute or disabling VAD globally |
 | 2026-12-18 | Reject clip-specific ASR-repair dictionaries | Hardcoding garbled tokens (e.g. `तोरे से`, `लगबबक`) overfits one video and hides STT errors; canonical `qty` + fuzzy match flagged `evidence="transcript may be garbled"` stays honest | Adding per-clip typo entries to `vague.py` / `agent_local.py` |
 | 2026-12-18 | Defer Part 9B (SQLite `JobStore`) until after AWS switch | In-memory thread-safe `JobStore` is sufficient for single-process local/demo runs while AWS integration takes priority | Blocking demo/AWS switch on SQLite persistence migration |
+| 2026-12-19 | Part 10F: Set `beam_size=5`, tuned `vad_parameters` (`threshold=0.3`, `min_silence_duration_ms=300`, `speech_pad_ms=400`), `word_timestamps=True`, `initial_prompt` off | On `33–41s`, `beam=5` avoided the `beam=1` hallucination loop (`10.09s` vs `54.88s`); tuned VAD kept speed (`61.88s` vs `87.41s`) without dropping speech | `beam_size=1` greedy decode, disabling VAD, or forcing `initial_prompt` by default |
 
 ## Known limitations
 

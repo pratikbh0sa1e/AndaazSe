@@ -12,6 +12,13 @@ from andaaz.schemas import Segment
 
 logger = get_logger("providers.stt_local")
 
+DEFAULT_BEAM_SIZE = 5
+DEFAULT_VAD_PARAMETERS: dict[str, float | int] = {
+    "threshold": 0.3,
+    "min_silence_duration_ms": 300,
+    "speech_pad_ms": 400,
+}
+
 
 class LocalWhisperSTTProvider:
     """Offline STT using faster-whisper with model cached on the class."""
@@ -61,8 +68,10 @@ class LocalWhisperSTTProvider:
             model = self._get_model(model_name, device)
             raw_segments, info = model.transcribe(
                 str(audio_path),
-                beam_size=1,
+                beam_size=DEFAULT_BEAM_SIZE,
                 vad_filter=True,
+                vad_parameters=DEFAULT_VAD_PARAMETERS,
+                word_timestamps=True,
             )
             segments = [
                 Segment(start=float(s.start), end=float(s.end), text=str(s.text).strip())
