@@ -132,6 +132,17 @@ All variables defined in `backend/.env.example`:
 | 2026-12-19 | Add `GeminiAgentProvider` (`httpx` REST + `x-goog-api-key` header) | Enables non-AWS LLM recipe synthesis with zero new SDK deps while keeping AWS gate intact | Adding `google-genai` SDK dependency or passing API key in query string |
 | 2026-12-20 | Support Strands `GeminiModel` + `GeminiVisionProvider` (`AGENT_PROVIDER=strands`, `LLM_PROVIDER=gemini`, `VISION_PROVIDER=gemini`) | Allows full Strands Agents SDK (tools + structured output) + real frame vision without AWS credentials | Requiring AWS Bedrock to demonstrate Strands Agents SDK |
 
+## Frontend
+
+- **Structure (`frontend/src/`):**
+  - `App.tsx`: Top-level state machine (`landing` → `processing` → `recipe`), lazy-loads `AmbientBackdrop` and `BlurText`.
+  - `api.ts` & `hooks/useJob.ts`: Single fetch/XHR boundary with runtime response adapters (`adaptRecipe`, `adaptJobStatus`, `adaptHealth`), upload progress, client-side file validation (`.mp4/.mov/.mkv/.webm/.wav`, `<= 200 MB`), and `2s` polling with `10m` timeout.
+  - `hooks/useTheme.ts` & `hooks/useRecentRecipes.ts`: Safe `localStorage`-backed light/dark theme toggle and client-side recent recipes history (since backend has no `GET /api/jobs` list route).
+  - `components/ui/`: Tailwind v4 + Radix shadcn/ui primitives (`button`, `card`, `badge`, `tabs`, `dialog`, `popover`, `tooltip`, `skeleton`, `toast`).
+  - `components/`: `AppHeader`, `ProvidersBanner`, `UploadDropzone`, `HowItWorks`, `RecentRecipes`, `StageStepper`, `RecipeView`, `IngredientList`, `StepCard`, `UncertaintyBadge`, `CookMode`, `Footer`.
+- **Design System (`frontend/src/styles.css` & `index.html`):** Warm kitchen CSS variable palette (light `#FAF7F2` / dark `#141210`, terracotta `#C2410C` / `#FB923C`, amber uncertainty `--warn-*`), bilingual `Mukta` (Devanagari + Latin) + `Plus Jakarta Sans` + `JetBrains Mono`, WCAG AA focus rings, `@media (prefers-reduced-motion: reduce)`, and print styles.
+- **Third-Party Animated Components:** React Bits `BlurText` and `SpotlightCard` (`MIT + Commons Clause`), adapted for strict TypeScript and `prefers-reduced-motion`, documented in `THIRD_PARTY_NOTICES.md`.
+
 ## Known limitations
 
 - **Vagueness is preserved, not resolved:** Quantities like `"thoda sa"` remain qualitative unless visual evidence provides a bounded estimate.

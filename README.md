@@ -4,6 +4,16 @@
 
 > Architecture single source of truth: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
+## Screenshots
+
+| Landing (Light) | Recipe & Uncertainty Popover |
+| :---: | :---: |
+| ![Landing](docs/screenshots/landing-1440-light.png) | ![Recipe Popover](docs/screenshots/recipe-popover-1440-light.png) |
+
+| Full Recipe View | Cook Mode (Dark) |
+| :---: | :---: |
+| ![Recipe](docs/screenshots/recipe-1440-light.png) | ![Cook Mode](docs/screenshots/cookmode-1440-dark.png) |
+
 ## Architecture
 
 ```

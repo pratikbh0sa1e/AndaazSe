@@ -12,27 +12,22 @@
      ```powershell
      uv run andaaz-serve
      ```
-   - Open `http://localhost:8000` (or `http://localhost:5173` during `npm run dev`), drop the clip into **UploadDropzone**, and watch **StageStepper** (`Transcribing` -> `Analysing frames` -> `Writing recipe`).
+   - Open `http://localhost:8000`, point at **ProvidersBanner** (`stt: local`, `vision: gemini`, `llm: gemini`, `agent: strands`), drop the clip into **UploadDropzone**, and watch **StageStepper** (`Preparing frames` → `Transcribing speech` → `Analysing frames` → `Writing recipe`) with live elapsed timer.
    - Terminal 2 (`backend/`):
      ```powershell
      uv run andaaz-tail-logs
      ```
-     Point to `job_id`, `stage`, `provider`, and Bedrock `input_tokens`/`output_tokens`.
-   - Evidence command:
-     ```powershell
-     uv run andaaz-evidence <job_id>
-     ```
+     Point to `job_id`, `stage`, `provider`, and token counts matching the UI footer.
 
-4. **1:30 – 2:10 | AWS Console Evidence (40s — PLACEHOLDER until AWS switch)**
-   - **Amazon S3 tab:** `s3://<ANDAAZ_BUCKET>/jobs/<job_id>/` showing private `audio.wav`, `frames/0001.jpg...`, and `recipe.json` (`Block all public access: On`).
-   - **Amazon Transcribe tab:** job `andaaz-<job_id>` (`COMPLETED`, `LanguageCode: hi-IN`).
-   - **Amazon Bedrock tab:** Model invocation / CloudWatch metrics for `<verified BEDROCK_VISION_MODEL_ID>` and `<verified BEDROCK_LLM_MODEL_ID>` via Strands Agents SDK.
+4. **1:30 – 2:10 | AWS Console Evidence (40s — optional/when AWS enabled)**
+   - **Amazon S3 / Transcribe / Bedrock tabs** (or `uv run andaaz-evidence <job_id>` when AWS providers are active).
 
-5. **2:10 – 2:50 | Recipe with Uncertainty Badges (40s)**
-   - On the rendered **RecipeView** (and `recipe.html`):
-     - Point at **ProvidersBanner** (`stt`, `vision`, `llm`, `storage`, `agent`).
-     - Point at yellow **Dadi's estimate** badges (`~ "thoda"`, `interpretation`, `evidence`, `confidence`).
-     - Expand `<details>` **Original spoken quote (Dadi)** and highlight **Cue** pills.
+5. **2:10 – 2:50 | Recipe with Uncertainty Badges & Cook Mode (40s)**
+   - On the rendered **RecipeView**:
+     - Point at **ProvidersBanner** and the summary pill (`"X steps · Y estimates Dadi left to your judgement"`).
+     - Click a yellow **Dadi's estimate** badge to open the **UncertaintyBadge** popover (`term`, `Possible interpretation`, `Evidence`, `confidence`).
+     - Toggle **Show Dadi's original words** and expand **Original spoken quote (Dadi)** + **Cue** pills.
+     - Click **Cook Mode** to show full-screen counter-readable steps + Wake Lock badge, then point at **Footer** `Job ID` matching the terminal log.
 
 6. **2:50 – 3:00 | Why Preserving Vagueness Matters & What's Next (10s)**
    - Recap: Andaaz Se preserves Dadi's culinary intuition while giving beginners honest confidence signals and sensory checkpoints.
