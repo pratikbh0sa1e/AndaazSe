@@ -130,3 +130,10 @@ def cmd_evidence() -> None:
     from scripts.aws_evidence import main
 
     raise SystemExit(main(sys.argv[1:]))
+
+
+def cmd_eval() -> None:
+    """Evaluate a Recipe JSON against a gold JSON and save out/eval.md."""
+    from scripts.eval_pipeline import main
+
+    raise SystemExit(main(sys.argv[1:]))

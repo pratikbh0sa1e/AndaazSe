@@ -1,0 +1,36 @@
+{
+  "clip": "backend/data/sample60.mp4",
+  "notes": "Fill in ground-truth timestamps, ingredients, and vague terms spoken in sample60.mp4, then save as backend/eval/gold/sample60.json.",
+  "steps": [
+    {
+      "start": 17.3,
+      "end": 25.2,
+      "action": "Wash and peel the carrots."
+    },
+    {
+      "start": 33.0,
+      "end": 41.4,
+      "action": "Add milk to the pressure cooker."
+    },
+    {
+      "start": 42.5,
+      "end": 59.5,
+      "action": "Pressure cook carrots until soft."
+    }
+  ],
+  "ingredients": [
+    {
+      "item": "gajar",
+      "qty": "ek kilo",
+      "kind": "exact"
+    },
+    {
+      "item": "doodh",
+      "qty": "do glass",
+      "kind": "exact"
+    }
+  ],
+  "vague_terms": [
+    "lagbhag"
+  ]
+}
