@@ -1,0 +1,1 @@
+{"status":"ok","providers":{"stt":"local","vision":"gemini","llm":"gemini","storage":"local","agent":"strands"}}

@@ -1,5 +1,7 @@
 export type Confidence = "low" | "medium" | "high";
 
+export type QuantityKind = "exact" | "approximate" | "vague" | "unspecified";
+
 export interface Uncertainty {
   term: string;
   interpretation: string | null;
@@ -11,6 +13,9 @@ export interface Ingredient {
   item: string;
   qty: string;
   note: string | null;
+  quantity_kind?: QuantityKind | null;
+  quantity_text?: string | null;
+  source_span?: string | null;
   uncertainties: Uncertainty[];
 }
 
@@ -27,6 +32,7 @@ export interface RecipeStep {
 export interface Recipe {
   name: string;
   servings: string | null;
+  intro?: string[];
   ingredients: Ingredient[];
   tools: string[];
   steps: RecipeStep[];
@@ -49,4 +55,13 @@ export interface JobStatus {
 export interface HealthResponse {
   status: string;
   providers: Record<string, string>;
+}
+
+export interface RecentRecipeEntry {
+  job_id: string;
+  name: string;
+  generated_at: string;
+  providers: Record<string, string>;
+  uncertaintyCount: number;
+  stepCount: number;
 }
