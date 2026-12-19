@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     transcribe_mode: Literal["hi", "multi", "auto"] = "hi"
     transcribe_language_options: str = "hi-IN,en-IN"
 
+    local_vision_mode: Literal["stub", "ollama"] = "stub"
+    local_vision_model: str = "moondream"
+    culinary_priors_enabled: bool = False
+    whisper_language: str = "hi"
+    whisper_word_timestamps: bool = True
     whisper_model: str = "small"
     whisper_device: str = "cpu"
     data_dir: Path = Field(default_factory=lambda: BACKEND_ROOT / "data")

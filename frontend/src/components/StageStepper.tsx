@@ -26,6 +26,7 @@ interface StageStepperProps {
   stage: string;
   status: JobState | undefined;
   errorMessage: string | null;
+  isSlow?: boolean;
   onCancel: () => void;
   onRetryPolling?: () => void;
 }
@@ -35,6 +36,7 @@ export function StageStepper({
   stage,
   status,
   errorMessage,
+  isSlow,
   onCancel,
   onRetryPolling,
 }: StageStepperProps) {
@@ -79,12 +81,13 @@ export function StageStepper({
             )}
             <Button variant="outline" size="sm" onClick={onCancel}>
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{status === "failed" ? "Try another video" : "Start over"}</span>
+              <span>{status === "failed" ? "Try another video" : "Cancel job"}</span>
             </Button>
           </div>
         </CardHeader>
 
         <CardContent className="space-y-5">
+          {isSlow && !errorMessage && <p role="status">Still processing. Checking every 10 seconds.</p>}
           {errorMessage ? (
             <div
               role="alert"

@@ -21,7 +21,9 @@ export function recipeToPlainText(recipe: Recipe): string {
   if (recipe.servings) lines.push(`Servings: ${recipe.servings}`);
   lines.push("", "INGREDIENTS (Dadi's original quantities preserved):");
   for (const ing of recipe.ingredients) {
-    const flag = ing.uncertainties.length > 0 ? " [Dadi's estimate]" : "";
+    const flag = ing.uncertainties.some(u => u.term === "unclear ingredient")
+      ? " [Check transcript]"
+      : ing.uncertainties.length > 0 ? " [Dadi's estimate]" : "";
     const note = ing.note ? ` (${ing.note})` : "";
     lines.push(`- ${ing.item}: ${ing.qty}${note}${flag}`);
   }

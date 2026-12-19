@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from andaaz.config import Settings, load_settings, validate_startup
-from andaaz.errors import ConfigError, ProviderError
+from andaaz.errors import ConfigError, InputError, ProviderError
 from andaaz.logging_conf import get_logger, log_stage
 from andaaz.providers.agent_local import LocalAgentProvider
 from andaaz.providers.base import (
@@ -28,6 +28,7 @@ from andaaz.providers.storage_local import LocalStorageProvider
 from andaaz.providers.stt_local import LocalWhisperSTTProvider
 from andaaz.providers.vision_local import LocalVisionProvider
 from andaaz.render import write_recipe_html
+from andaaz.review import review_recipe
 from andaaz.schemas import Recipe, Segment
 from andaaz.utils.audio import extract_audio
 from andaaz.utils.correlation import get_job_id, job_context
@@ -106,7 +107,7 @@ def _resolve_providers(
             )
             storage = storage or LocalStorageProvider(cfg.data_dir)
             stt = stt or LocalWhisperSTTProvider(cfg)
-            vision = vision or LocalVisionProvider()
+            vision = vision or LocalVisionProvider(cfg)
             agent = agent or LocalAgentProvider()
 
     return _ResolvedProviders(
@@ -175,8 +176,8 @@ def describe_frames(
     resolved: _ResolvedProviders,
     job_id: str,
 ) -> VisionResult:
-    """Analyze sampled video frames with optional fallback to local vision stub."""
-    return _with_fallback(
+    """Report the actual local analysis mode, including failed Ollama attempts."""
+    result = _with_fallback(
         cfg.allow_fallback,
         "vision",
         lambda: resolved.vision.analyze_frames(frames, job_id=job_id),
@@ -184,6 +185,14 @@ def describe_frames(
         resolved.labels,
         "vision",
     )
+    if resolved.labels["vision"] == "local":
+        if any(e.confidence for e in result.events):
+            resolved.labels["vision"] = f"local (ollama: {cfg.local_vision_model})"
+        else:
+            resolved.labels["vision"] = "local (stub)"
+            if result.n_failed_frames:
+                resolved.labels["fallback_used"] = "true"
+    return result
 
 
 def build_recipe(
@@ -194,24 +203,26 @@ def build_recipe(
     job_id: str,
 ) -> Recipe:
     """Synthesize a validated Recipe from transcript segments and visual events."""
-    return _with_fallback(
+    events = [e for e in vision_result.events if e.confidence > 0]
+    recipe = _with_fallback(
         cfg.allow_fallback,
         "agent",
         lambda: resolved.agent.synthesize_recipe(
             segments=segments,
-            events=vision_result.events,
+            events=events,
             job_id=job_id,
             providers=resolved.labels,
         ),
         lambda: LocalAgentProvider().synthesize_recipe(
             segments=segments,
-            events=vision_result.events,
+            events=events,
             job_id=job_id,
             providers=resolved.labels,
         ),
         resolved.labels,
         "agent",
     )
+    return review_recipe(recipe, segments, events, cfg.culinary_priors_enabled)
 
 
 def write_outputs(
@@ -283,6 +294,8 @@ def process(
         audio_path = extract_audio(video_path, job_out_dir)
         frames = sample_frames(video_path, job_out_dir, resolved_settings, resolved, active_job)
         segments = transcribe(audio_path, resolved_settings, resolved, active_job)
+        if not any(s.text.strip() for s in segments):
+            raise InputError("No speech recognized. Check the audio and Whisper language.")
         transcript_lines = [f"[{s.start:6.2f}s - {s.end:6.2f}s] {s.text}" for s in segments]
         (job_out_dir / "transcript.txt").write_text(
             "\n".join(transcript_lines) + ("\n" if transcript_lines else ""),

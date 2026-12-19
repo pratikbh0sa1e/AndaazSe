@@ -20,7 +20,7 @@
   Video (.mp4/.mov/.mkv/.webm)
      ├──► Audio (16kHz WAV, ffmpeg) ──► STTProvider (local: Whisper | aws: Transcribe) ──┐
      │                                                                                    ▼
-     └──► Frames (1/8s, <=1024px)   ──► VisionProvider (local: stub | aws: Bedrock) ──► AgentProvider
+     └──► Frames (1/8s, <=1024px)   ──► VisionProvider (local: stub/Ollama | aws: Bedrock | gemini) ──► AgentProvider
                                                                                           │
                                                                                           ▼
                                                                           repair_uncertainties() + Recipe
@@ -80,7 +80,7 @@ uv run andaaz-evidence <job_id>
 | Variable | Default | Description |
 |---|---|---|
 | `STT_PROVIDER` | `local` | `local` (faster-whisper) or `aws` (Amazon Transcribe) |
-| `VISION_PROVIDER` | `local` | `local` (stub) or `aws` (Bedrock Claude) |
+| `VISION_PROVIDER` | `local` | `local` (stub or Ollama), `gemini` or `aws` (Bedrock Claude) |
 | `LLM_PROVIDER` | `local` | `local` or `bedrock` |
 | `STORAGE_PROVIDER` | `local` | `local` (`DATA_DIR/storage`) or `s3` |
 | `AGENT_PROVIDER` | `local` | `local` (rule-based) or `strands` (Strands Agents SDK) |
@@ -95,7 +95,12 @@ uv run andaaz-evidence <job_id>
 | `TRANSCRIBE_MODE` | `hi` | `hi` (`hi-IN`), `multi`, or `auto` |
 | `TRANSCRIBE_LANGUAGE_OPTIONS` | `hi-IN,en-IN` | Languages for `multi` / `auto` modes |
 | `WHISPER_MODEL` | `small` | Local faster-whisper model |
-| `WHISPER_DEVICE` | `cpu` | `cpu` or `cuda` |
+| `WHISPER_DEVICE` | `cpu` | `cpu`, `cuda` or experimental `mps` with CPU fallback |
+| `WHISPER_LANGUAGE` | `hi` | Set to empty for auto-detection |
+| `WHISPER_WORD_TIMESTAMPS` | `true` | Align steps to words and inspect word confidence |
+| `LOCAL_VISION_MODE` | `stub` | Set to `ollama` for local frame analysis |
+| `LOCAL_VISION_MODEL` | `moondream` | Installed Ollama vision model tag |
+| `CULINARY_PRIORS_ENABLED` | `false` | Allow a low-confidence ghee ratio for carrot halwa |
 | `DATA_DIR` | `./data` | Uploaded videos and local storage root |
 | `OUT_DIR` | `./out` | Output `recipe.json`, `recipe.html`, `aws_evidence.md` |
 | `LOG_LEVEL` | `INFO` | Structured log level |
@@ -120,10 +125,17 @@ cd backend
 uv run andaaz-tail-logs
 ```
 
+## Local processing
+
+With Ollama running on `127.0.0.1:11434`, install a vision model such as `ollama pull moondream`, set `LOCAL_VISION_MODE=ollama` in the backend environment and restart the server. The app samples frames, skips similar images and reports the actual mode on the recipe. It never downloads a model from Ollama automatically.
+
+The active job survives a same-tab refresh. Job status and finished recipes persist in `DATA_DIR/jobs.sqlite3`. Keep this directory private. Cancel stops at the next checkpoint and leaves existing files on disk. A server restart cannot resume unfinished inference.
+
 ## Known Limitations
 
 - **Vague quantities are preserved, not resolved, by design:** `"thoda sa"` or `"andaza se"` never becomes a gram/ml number unless visual evidence supports an estimate in `Uncertainty.interpretation` (`confidence <= medium`).
-- **Local mode has no visual analysis:** `VISION_PROVIDER=local` returns `confidence=0.0` placeholder events and renders `no visual analysis (local mode)`.
+- **Local vision** defaults to a zero-confidence stub. Ollama needs an installed image-capable model. A failed request falls back to the stub for the entire job. Review the final provider label.
+- **Recipe quality** depends on speech clarity. Review warnings identify low-confidence steps, implausible timings and unmatched quantities. A completed job can still omit ingredients or contain transcription errors.
 - **Live AWS execution is currently unverified:** Wait for AWS credentials, S3 bucket, and Bedrock model access to run `uv run andaaz-preflight --i-want-aws`.
 
 ## How to Extend

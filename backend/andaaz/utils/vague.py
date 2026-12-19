@@ -10,7 +10,7 @@ from __future__ import annotations
 import difflib
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 # Ordered longest-first so multi-word phrases are matched before their base words.
 # Contains ONLY genuine spelling/inflection variants — never clip-specific ASR garbage.
@@ -88,6 +88,7 @@ class VagueMatch:
 
     term: str
     fuzzy: bool = False
+    spoken: str = field(default="", compare=False)
 
 
 def normalize_text(text: str) -> str:
@@ -134,7 +135,7 @@ def _collect_fuzzy_matches(
         canonical_opt = _fuzzy_match_token(token)
         if canonical_opt is not None:
             occupied_spans.append((span_start, span_end))
-            found.append((span_start, VagueMatch(term=canonical_opt, fuzzy=True)))
+            found.append((span_start, VagueMatch(term=canonical_opt, fuzzy=True, spoken=token)))
     return found
 
 
@@ -157,7 +158,7 @@ def find_vague_matches(text: str) -> list[VagueMatch]:
             span_start, span_end = idx + 1, idx + len(needle) - 1
             if not _overlaps_any(span_start, span_end, occupied_spans):
                 occupied_spans.append((span_start, span_end))
-                matches.append((span_start, VagueMatch(term=canonical, fuzzy=False)))
+                matches.append((span_start, VagueMatch(term=canonical, spoken=variant)))
             start = idx + 1
 
     # Check remaining tokens for conservative fuzzy matches (e.g. ASR typos like "लगबबक").
@@ -166,10 +167,19 @@ def find_vague_matches(text: str) -> list[VagueMatch]:
     matches.sort(key=lambda item: item[0])
     seen: set[str] = set()
     ordered: list[VagueMatch] = []
-    for _, match in matches:
+    words = list(re.finditer(r"[\w\u0900-\u097F]+", text)) if matches else []
+    for offset, match in matches:
         if match.term not in seen:
             seen.add(match.term)
-            ordered.append(match)
+            # Map normalized token offsets back to the original spelling and punctuation.
+            start = norm[:offset].count(" ") - 1
+            end = start + len(match.spoken.split()) - 1
+            raw = (
+                text[words[start].start() : words[end].end()]
+                if 0 <= start <= end < len(words)
+                else match.term
+            )
+            ordered.append(VagueMatch(match.term, match.fuzzy, raw))
     return ordered
 
 

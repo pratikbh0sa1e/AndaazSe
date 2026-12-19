@@ -152,6 +152,13 @@ def configure_logging(settings: Settings) -> logging.Logger:
     )
 
 
+def stage_checkpoint(stage: StageName) -> None:
+    """Notify the job store so long local stages can stop between units of work."""
+    listener = _stage_listener_var.get()
+    if listener is not None and stage != "pipeline":
+        listener(stage)
+
+
 @contextmanager
 def log_stage(
     logger: logging.Logger,
@@ -161,9 +168,7 @@ def log_stage(
 ) -> Iterator[dict[str, Any]]:
     """Log stage start and end with elapsed duration_ms and collected metadata."""
     meta: dict[str, Any] = dict(initial_extra)
-    listener = _stage_listener_var.get()
-    if listener is not None and stage != "pipeline":
-        listener(stage)
+    stage_checkpoint(stage)
     logger.info(
         f"{stage}_start",
         extra={"stage": stage, "provider": provider, "extra_data": meta or None},

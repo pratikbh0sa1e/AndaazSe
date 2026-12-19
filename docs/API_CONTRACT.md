@@ -39,6 +39,12 @@ Verified against `andaaz-serve` (`http://localhost:8000`) on `2026-12-20` with `
 - **Response (`200 OK`)**: `{"job_id": "d209f7aeb22e"}` (plus `X-Job-Id` header)
 - **Error (`400 Bad Request`)**: `InputError` JSON when extension/size is invalid.
 
+### `POST /api/jobs/{job_id}/cancel`
+
+Returns the job record. Queued and running jobs transition to `status=failed`, `stage=cancelled`. Terminal states are unchanged. Unknown IDs return 404. Pipeline stages, local speech segments and Ollama frames have cooperative stop checkpoints. An in-flight operation can finish before the worker stops.
+
+Job records persist in SQLite. On startup, jobs whose worker process no longer exists are marked failed. Retry these by uploading again.
+
 ### `GET /api/jobs/{job_id}`
 - **Response (`200 OK`)**:
   - `status`: `"queued" | "running" | "done" | "failed"`

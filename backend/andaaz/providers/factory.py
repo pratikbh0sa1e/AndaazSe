@@ -36,7 +36,7 @@ def get_vision_provider(settings: Settings) -> VisionProvider:
         return AWSBedrockVisionProvider(settings=settings)
     if settings.vision_provider == "gemini":
         return GeminiVisionProvider(settings=settings)
-    return LocalVisionProvider()
+    return LocalVisionProvider(settings)
 
 
 def get_agent_provider(settings: Settings) -> AgentProvider:

@@ -2,6 +2,14 @@ import { render, screen } from "@testing-library/react";
 import { UncertaintyBadge } from "../components/UncertaintyBadge";
 
 describe("UncertaintyBadge", () => {
+  it("distinguishes a potential speech error from an estimate", () => {
+    render(<UncertaintyBadge uncertainty={{
+      term: "unclear ingredient", confidence: "low", interpretation: null, evidence: "दूड",
+    }} />);
+    expect(screen.getByText(/Check transcript/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Dadi's estimate/i)).toBeNull();
+  });
+
   it("renders Dadi's estimate with term, interpretation, evidence, and confidence", () => {
     render(
       <UncertaintyBadge

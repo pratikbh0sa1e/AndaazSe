@@ -42,10 +42,11 @@ def test_local_agent_extracts_cues_ingredients_and_preserves_vagueness() -> None
     assert len(recipe.steps) >= 3
     assert "kadhai" in recipe.tools
     ing_map = {i.item.lower(): i for i in recipe.ingredients}
-    assert ing_map["ghee"].qty == "thoda"
+    assert ing_map["ghee"].qty == "thoda sa"
+    assert ing_map["ghee"].uncertainties[0].term == "thoda"
     assert ing_map["gajar (carrots)"].qty == "1 kg"
-    assert ing_map["cheeni (sugar)"].qty == "andaza"
-    assert ing_map["elaichi (cardamom)"].qty == "chutki"
+    assert ing_map["cheeni (sugar)"].qty == "andaza se"
+    assert ing_map["elaichi (cardamom)"].qty == "chutki bhar"
 
     all_cues = [c for s in recipe.steps for c in s.cues]
     assert any("gehre laal" in c.lower() for c in all_cues)
@@ -75,8 +76,8 @@ def test_local_agent_devanagari_clean_and_fuzzy_evidence() -> None:
     assert "Gajar (carrots)" in ing_map
     assert "Doodh (milk)" in ing_map
     assert "Paneer" in ing_map
-    assert ing_map["Kaju (cashews)"].qty == "thoda"
-    assert ing_map["Cheeni (sugar)"].qty == "lagbhag"
+    assert ing_map["Kaju (cashews)"].qty == "थोड़े से"
+    assert ing_map["Cheeni (sugar)"].qty == "लगबग"
     assert ing_map["Cheeni (sugar)"].uncertainties[0].evidence == "transcript may be garbled"
     assert "pressure cooker" in recipe.tools
     assert "peeler" in recipe.tools

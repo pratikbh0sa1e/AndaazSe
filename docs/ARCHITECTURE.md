@@ -13,7 +13,7 @@
      │
      ├──► Audio (16kHz mono WAV, ffmpeg) ──► STTProvider (local: Whisper | aws: Transcribe) ──┐
      │                                                                                         ▼
-     └──► Frames (1/8s, <=1024px JPEG)   ──► VisionProvider (local: stub | aws: Bedrock) ──► AgentProvider
+     └──► Frames (1/8s, <=1024px JPEG)   ──► VisionProvider (local: stub/Ollama | aws: Bedrock | gemini) ──► AgentProvider
                                                                                                │
                                                                                                ▼
                                                                                repair_uncertainties() + Recipe
@@ -36,9 +36,10 @@
 | HTML renderer | `andaaz/render.py` | Self-contained `recipe.html` generator with uncertainty badges and providers banner |
 | Strands wrapper | `andaaz/agent_strands.py` | Isolated `strands-agents` + `BedrockModel` integration with transcript/visual/uncertainty tools |
 | LLM stage contracts | `andaaz/agent_stages.py` | 3-stage extraction schemas (normalization, segmentation, ingredients) and post-LLM validators |
+| Recipe review | `andaaz/review.py` | Checks step timing, word confidence and unmatched amounts after synthesis, before export |
 | Pipeline | `andaaz/pipeline.py` | Table-of-contents orchestrator (`sample_frames`, `transcribe`, `describe_frames`, `build_recipe`, `write_outputs`) |
 | API server | `andaaz/api/main.py` | FastAPI endpoints, upload validation, error mapping, and optional static UI mount |
-| API job store | `andaaz/api/jobs.py` | Thread-safe in-memory `JobStore` tracking job status, stage, recipe, and error |
+| API job store | `andaaz/api/jobs.py` | SQLite-backed `JobStore` tracking job status, stage, recipe, and error |
 | React UI | `frontend/src/App.tsx` | React 18 + Vite + TypeScript SPA polling `/api/jobs/{id}` and rendering recipes |
 | CLI entrypoints | `andaaz/cli.py` | Cross-platform `uv run andaaz-*` commands (`check`, `lint`, `test`, `serve`, `pipeline`, `tail-logs`) |
 | Provider protocols | `andaaz/providers/base.py` | `StorageProvider`, `STTProvider`, `VisionProvider`, `AgentProvider` Protocols |
@@ -49,7 +50,7 @@
 | Local Whisper STT | `andaaz/providers/stt_local.py` | Cached `faster-whisper` local transcription |
 | Bedrock vision | `andaaz/providers/vision_aws.py` | Concurrent Bedrock `converse` frame analysis with per-frame error isolation |
 | Gemini vision | `andaaz/providers/vision_gemini.py` | Concurrent Gemini REST frame analysis with `tenacity` retries and per-frame isolation |
-| Local vision stub | `andaaz/providers/vision_local.py` | Honest offline stub (`confidence=0.0`, no visual claims) |
+| Local vision | `andaaz/providers/vision_local.py` | Ollama at 512 px maximum edge with histogram filtering and zero-confidence stub fallback |
 | Local rule agent | `andaaz/providers/agent_local.py` | Deterministic pause grouping, sensory cue extraction, and vague-term preservation |
 | Gemini agent | `andaaz/providers/agent_gemini.py` | Non-AWS Google Gemini REST synthesizer using `x-goog-api-key` header and JSON mode |
 
@@ -87,6 +88,7 @@ agent   = StrandsBedrockAgentProvider(...) if (cfg.agent_provider == "strands" a
 |---|---|
 | `GET /api/health` | Returns `{"status": "ok", "providers": {...}}` |
 | `POST /api/process` | Validates multipart upload (`.mp4/.mov/.mkv/.webm/.wav`), queues background job, returns `{job_id}` |
+| `POST /api/jobs/{job_id}/cancel` | Marks an active job failed with stage `cancelled`. Stops cooperatively at a checkpoint. |
 | `GET /api/jobs/{job_id}` | Returns `{job_id, status, stage, recipe?, error?}` (`queued\|running\|done\|failed`) |
 | `GET /api/recipes/{job_id}` | Returns validated `Recipe` JSON |
 | `GET /api/recipes/{job_id}/html` | Returns self-contained `recipe.html` |
@@ -101,11 +103,16 @@ All variables defined in `backend/.env.example`:
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `AWS_REGION`, `ANDAAZ_BUCKET`
 - `BEDROCK_LLM_MODEL_ID`, `BEDROCK_VISION_MODEL_ID`
 - `TRANSCRIBE_MODE`, `TRANSCRIBE_LANGUAGE_OPTIONS`
-- `WHISPER_MODEL`, `WHISPER_DEVICE`, `DATA_DIR`, `OUT_DIR`
+- `LOCAL_VISION_MODE`, `LOCAL_VISION_MODEL`, `CULINARY_PRIORS_ENABLED`
+- `WHISPER_LANGUAGE`, `WHISPER_WORD_TIMESTAMPS`, `WHISPER_MODEL`, `WHISPER_DEVICE`, `DATA_DIR`, `OUT_DIR`
 - `LOG_LEVEL`, `LOG_FILE`, `LOG_MAX_BYTES`, `LOG_BACKUP_COUNT`
 - `VISION_MAX_WORKERS`, `FRAME_INTERVAL_S`, `MAX_FRAMES`, `MAX_UPLOAD_MB`
 
 ## Vague-term policy
+
+A local ingredient keeps its spoken quantity. The review pass can add a step interpretation for a single vague addition with timestamped visual evidence. A vessel and a visible fill cue must agree. Fill bands are heuristic fractions, with medium confidence at most. The opt-in carrot halwa prior gives a low-confidence ghee ratio when there is no visual evidence. It is a recipe heuristic, not a measured quantity.
+
+In evaluation gold files, `utensil_cues` accepts entries like `{"timestamp":32.0,"utensil":"spoon"}`. Recall measures timestamped utensil mentions in step evidence. Empty annotations are unscored. Bounded range violations measure policy adherence, not statistical calibration.
 
 1. `andaaz/utils/vague.py` (`find_vague_terms`) is the single source of truth for Hinglish, English, and Devanagari vague phrases (`thoda`, `andaza`, `kuch`, `chutki`, `as needed`, `jitna chahiye`, `swad anusar`, `aankh se dekh ke`).
 2. `qty` always keeps Dadi's original wording; gram/ml values are forbidden unless supported by visual `evidence` in `Uncertainty.interpretation` with `confidence <= "medium"`.
@@ -136,7 +143,7 @@ All variables defined in `backend/.env.example`:
 
 - **Structure (`frontend/src/`):**
   - `App.tsx`: Top-level state machine (`landing` → `processing` → `recipe`), lazy-loads `AmbientBackdrop` and `BlurText`.
-  - `api.ts` & `hooks/useJob.ts`: Single fetch/XHR boundary with runtime response adapters (`adaptRecipe`, `adaptJobStatus`, `adaptHealth`), upload progress, client-side file validation (`.mp4/.mov/.mkv/.webm/.wav`, `<= 200 MB`), and `2s` polling with `10m` timeout.
+  - `api.ts` & `hooks/useJob.ts`: Single fetch/XHR boundary with runtime response adapters (`adaptRecipe`, `adaptJobStatus`, `adaptHealth`), upload progress, client-side file validation (`.mp4/.mov/.mkv/.webm/.wav`, `<= 200 MB`), and `2s` polling with five automatic retries for failed checks and a slower 10-second interval after ten minutes.
   - `hooks/useTheme.ts` & `hooks/useRecentRecipes.ts`: Safe `localStorage`-backed light/dark theme toggle and client-side recent recipes history (since backend has no `GET /api/jobs` list route).
   - `components/ui/`: Tailwind v4 + Radix shadcn/ui primitives (`button`, `card`, `badge`, `tabs`, `dialog`, `popover`, `tooltip`, `skeleton`, `toast`).
   - `components/`: `AppHeader`, `ProvidersBanner`, `UploadDropzone`, `HowItWorks`, `RecentRecipes`, `StageStepper`, `RecipeView`, `IngredientList`, `StepCard`, `UncertaintyBadge`, `CookMode`, `Footer`.
@@ -146,5 +153,6 @@ All variables defined in `backend/.env.example`:
 ## Known limitations
 
 - **Vagueness is preserved, not resolved:** Quantities like `"thoda sa"` remain qualitative unless visual evidence provides a bounded estimate.
-- **Local vision is an honest stub:** In `VISION_PROVIDER=local` mode, `confidence=0.0` and no visual evidence is claimed (`recipe.html` displays `no visual analysis (local mode)`).
+- **Local vision** defaults to a zero-confidence stub. Ollama needs an installed image-capable model. A failed request falls back to the stub for the entire job. Review the final provider label.
+- **Recipe quality** depends on speech clarity. Review warnings identify low-confidence steps, implausible timings and unmatched quantities. A completed job can still omit ingredients or contain transcription errors.
 - **AWS path unverified live:** All AWS code paths are unit-tested with stubs/fixtures and await live AWS verification behind `--i-want-aws`.

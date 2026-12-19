@@ -78,7 +78,7 @@ export function StepCard({
               <Quote className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
               <span>
                 {showOriginalPrimary
-                  ? "Cleaned English instruction"
+                  ? "Recipe instruction"
                   : "Original spoken quote (Dadi)"}
               </span>
             </span>

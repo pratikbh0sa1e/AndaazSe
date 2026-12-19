@@ -11,7 +11,7 @@ from typing import Any  # Any: reads flexible gold evaluation JSON template
 from pydantic import BaseModel
 
 from andaaz.config import BACKEND_ROOT
-from andaaz.schemas import Recipe
+from andaaz.schemas import Ingredient, Recipe, RecipeStep
 from andaaz.utils.vague import find_vague_terms
 
 _NUM_RE = re.compile(r"[\d\u0966-\u096F]+(?:\.[\d\u0966-\u096F]+)?")
@@ -28,9 +28,12 @@ class EvalMetrics(BaseModel):
     mean_step_boundary_error_s: float
     duplicate_timestamps: int
     invented_numbers: int
+    utensil_cue_recall: float | None
+    bounded_range_violations: int
 
     def to_markdown(self, recipe_path: Path, gold_path: Path) -> str:
         """Render evaluation metrics as a Markdown table."""
+        recall = self.utensil_cue_recall if self.utensil_cue_recall is not None else "unscored"
         return "\n".join(
             [
                 "# Andaaz Se — Evaluation Report",
@@ -50,6 +53,8 @@ class EvalMetrics(BaseModel):
                     f"{self.mean_step_boundary_error_s:.2f} | lower better |"
                 ),
                 f"| Duplicate Timestamps | {self.duplicate_timestamps} | must be 0 |",
+                f"| Utensil cue recall | {recall} | higher better |",
+                f"| Bounded range violations | {self.bounded_range_violations} | must be 0 |",
                 f"| Invented Numbers | {self.invented_numbers} | must be 0 |",
                 "",
             ]
@@ -101,6 +106,39 @@ def _compute_mean_boundary_error(recipe: Recipe, gold_steps: list[dict[str, Any]
     return round(sum(errors) / len(errors), 3) if errors else 0.0
 
 
+def _cue_recall(recipe: Recipe, cues: list[dict[str, Any]]) -> float | None:
+    """Score timestamped utensil evidence against annotated addition frames."""
+    if not cues:
+        return None
+    evidence = [(u.evidence or "").lower() for step in recipe.steps for u in step.uncertainties]
+    matches = sum(
+        any(
+            str(c["utensil"]).lower() in e and f"at {float(c['timestamp']):.1f}s" in e
+            for e in evidence
+        )
+        for c in cues
+    )
+    return round(matches / len(cues), 3)
+
+
+def _range_violations(recipe: Recipe) -> int:
+    errors = 0
+    items: list[Ingredient | RecipeStep] = [*recipe.steps, *recipe.ingredients]
+    for item in items:
+        for u in item.uncertainties:
+            interpretation = u.interpretation or ""
+            if u.confidence == "high":
+                errors += 1
+            elif interpretation and u.term in {"thoda", "andaza", "chutki", "swad anusar"}:
+                bounded = re.search(r"[0-9⅛⅜⅝⅞]\s*[–-]\s*[0-9⅛⅜⅝⅞]", interpretation)
+                anchored = u.confidence == "medium" and bool(u.evidence)
+                prior = u.confidence == "low" and interpretation.startswith(
+                    "Typical culinary range"
+                )
+                errors += int(not bounded or not (anchored or prior))
+    return errors
+
+
 def evaluate_recipe(recipe: Recipe, gold: dict[str, Any]) -> EvalMetrics:
     """Compute Part 10E evaluation metrics comparing a Recipe against gold annotations."""
     gold_ings = gold.get("ingredients", [])
@@ -144,6 +182,8 @@ def evaluate_recipe(recipe: Recipe, gold: dict[str, Any]) -> EvalMetrics:
         mean_step_boundary_error_s=_compute_mean_boundary_error(recipe, gold.get("steps", [])),
         duplicate_timestamps=_count_duplicate_timestamps(recipe),
         invented_numbers=_count_invented_numbers(recipe),
+        utensil_cue_recall=_cue_recall(recipe, gold.get("utensil_cues", [])),
+        bounded_range_violations=_range_violations(recipe),
     )
 
 

@@ -36,7 +36,11 @@ export function RecipeView({ recipe, onReset }: RecipeViewProps) {
   const [cookModeOpen, setCookModeOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const totalEstimates = countUncertainties(recipe);
+  const transcriptFlags = recipe.ingredients.flatMap(ingredient =>
+    ingredient.uncertainties.filter(u => u.term === "unclear ingredient")
+  ).length;
+  const totalEstimates = countUncertainties(recipe) - transcriptFlags;
+  const otherNotes = recipe.notes.filter(note => !note.startsWith("Review needed"));
   const uncertainStepsCount = recipe.steps.filter(
     (s) => s.uncertainties.length > 0,
   ).length;
@@ -72,6 +76,9 @@ export function RecipeView({ recipe, onReset }: RecipeViewProps) {
   return (
     <div className="space-y-6">
       <ProvidersBanner providers={recipe.providers} />
+      {recipe.notes.filter(note => note.startsWith("Review needed")).map(note => (
+        <p key={note} role="status" className="rounded-lg border p-3 font-medium">{note}</p>
+      ))}
 
       <Card className="p-6 sm:p-8">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
@@ -87,6 +94,7 @@ export function RecipeView({ recipe, onReset }: RecipeViewProps) {
                 <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
                   {totalEstimates} estimates Dadi left to your judgement
+                  {transcriptFlags > 0 && ` · ${transcriptFlags} ingredient checks`}
                 </span>
               </Badge>
             </div>
@@ -162,7 +170,7 @@ export function RecipeView({ recipe, onReset }: RecipeViewProps) {
             </Card>
           )}
 
-          {recipe.notes.length > 0 && (
+          {otherNotes.length > 0 && (
             <Card className="print-break-inside-avoid">
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
@@ -172,7 +180,7 @@ export function RecipeView({ recipe, onReset }: RecipeViewProps) {
               </CardHeader>
               <CardContent>
                 <ul className="list-disc space-y-1.5 pl-4 text-sm text-[var(--ink-muted)]">
-                  {recipe.notes.map((note, idx) => (
+                  {otherNotes.map((note, idx) => (
                     <li key={idx}>{note}</li>
                   ))}
                 </ul>

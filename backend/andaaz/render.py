@@ -148,11 +148,18 @@ def render_recipe_html(recipe: Recipe) -> str:
     )
     local_notice = (
         '<div class="local-notice">no visual analysis (local mode)</div>'
-        if recipe.providers.get("vision") == "local"
+        if recipe.providers.get("vision") in {"local", "local (stub)"}
         else ""
     )
     tools_html = ", ".join(html.escape(t) for t in recipe.tools) or "Standard kitchen tools"
-    notes_html = "".join(f"<li>{html.escape(n)}</li>" for n in recipe.notes)
+    review_html = "".join(
+        f'<div class="local-notice">{html.escape(n)}</div>'
+        for n in recipe.notes
+        if n.startswith("Review needed")
+    )
+    notes_html = "".join(
+        f"<li>{html.escape(n)}</li>" for n in recipe.notes if not n.startswith("Review needed")
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -166,6 +173,7 @@ def render_recipe_html(recipe: Recipe) -> str:
 <div class="wrap">
   <div class="banner"><strong>Providers:</strong> {provider_pills}</div>
   {local_notice}
+  {review_html}
   <header>
     <h1>{html.escape(recipe.name)}</h1>
     <div class="sub">

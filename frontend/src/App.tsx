@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { fetchHealth, fetchRecipe, uploadVideo } from "@/api";
+import { cancelJob, fetchHealth, fetchRecipe, uploadVideo } from "@/api";
 import { AppHeader } from "@/components/AppHeader";
 import { Footer } from "@/components/Footer";
 import { HowItWorks } from "@/components/HowItWorks";
@@ -23,14 +23,16 @@ function AndaazAppContent() {
   const { pushToast } = useToast();
   const { recent, addRecent, clearRecent } = useRecentRecipes();
 
-  const [jobId, setJobId] = useState<string | null>(null);
+  const [jobId, setJobId] = useState<string | null>(() => {
+    try { return sessionStorage.getItem("andaaz.activeJob"); } catch { return null; }
+  });
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
   const [loadingRecentId, setLoadingRecentId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [healthProviders, setHealthProviders] = useState<Record<string, string>>({});
 
-  const { job, pollError, retryPolling } = useJob(jobId);
+  const { job, pollError, retryPolling, isSlow } = useJob(jobId);
   const activeRecipe = selectedRecipe ?? job?.recipe ?? null;
 
   useEffect(() => {
@@ -84,6 +86,33 @@ function AndaazAppContent() {
     setUploadError(null);
   };
 
+  useEffect(() => {
+    try {
+      if (jobId && !activeRecipe && job?.status !== "failed") {
+        sessionStorage.setItem("andaaz.activeJob", jobId);
+      } else {
+        sessionStorage.removeItem("andaaz.activeJob");
+      }
+    } catch { /* Session storage may be disabled. */ }
+  }, [jobId, activeRecipe, job?.status]);
+
+  const handleCancel = async () => {
+    if (jobId && job?.status !== "failed") {
+      try {
+        const result = await cancelJob(jobId);
+        if (result.status === "done") {
+          retryPolling();
+          return;
+        }
+        pushToast("Cancellation recorded. The current operation may finish first.", "success");
+      } catch (error) {
+        pushToast(error instanceof Error ? error.message : "Could not cancel job", "error");
+        return;
+      }
+    }
+    handleReset();
+  };
+
   const failureMessage =
     job?.status === "failed"
       ? (job.error ?? "Pipeline failed.")
@@ -100,7 +129,7 @@ function AndaazAppContent() {
       <AppHeader
         theme={theme}
         onToggleTheme={toggleTheme}
-        showReset={isProcessing || Boolean(activeRecipe)}
+        showReset={Boolean(activeRecipe) || Boolean(pollError)}
         onReset={handleReset}
       />
 
@@ -113,7 +142,8 @@ function AndaazAppContent() {
             stage={job?.stage ?? "queued"}
             status={job?.status}
             errorMessage={failureMessage}
-            onCancel={handleReset}
+            onCancel={handleCancel}
+            isSlow={isSlow}
             onRetryPolling={retryPolling}
           />
         ) : (

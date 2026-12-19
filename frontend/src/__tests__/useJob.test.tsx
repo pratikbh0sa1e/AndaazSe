@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import * as api from "../api";
-import { POLL_INTERVAL_MS, useJob } from "../hooks/useJob";
+import { POLL_INTERVAL_MS, SLOW_JOB_MS, useJob } from "../hooks/useJob";
 
 describe("useJob", () => {
   beforeEach(() => {
@@ -11,6 +11,32 @@ describe("useJob", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("recovers automatically after a temporary failure", async () => {
+    const fetch = vi.spyOn(api, "fetchJob").mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({ job_id: "j1", status: "running", stage: "stt", recipe: null, error: null });
+    const { result, unmount } = renderHook(() => useJob("j1"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.pollError).toContain("Retrying");
+    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
+    expect(result.current.pollError).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps checking slow jobs after ten minutes", async () => {
+    const fetch = vi.spyOn(api, "fetchJob")
+      .mockResolvedValue({ job_id: "j1", status: "running", stage: "stt", recipe: null, error: null });
+    const { result } = renderHook(() => useJob("j1"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    vi.setSystemTime(Date.now() + SLOW_JOB_MS);
+    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
+    expect(result.current.isSlow).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it("stops polling when job status becomes done", async () => {

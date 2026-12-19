@@ -243,8 +243,17 @@ export async function uploadVideo(
   return data.job_id;
 }
 
+export async function cancelJob(jobId: string): Promise<JobStatus> {
+  const resp = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: "POST",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!resp.ok) throw new Error(await parseErrorMessage(resp, "Could not cancel job"));
+  return adaptJobStatus(await resp.json());
+}
+
 export async function fetchJob(jobId: string): Promise<JobStatus> {
-  const resp = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
+  const resp = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, { signal: AbortSignal.timeout(15000) });
   if (!resp.ok) {
     throw new Error(await parseErrorMessage(resp, "Could not load job status"));
   }

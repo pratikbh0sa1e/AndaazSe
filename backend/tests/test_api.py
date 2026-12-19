@@ -173,3 +173,26 @@ def test_static_dist_serves_index(tmp_path: Path) -> None:
     index_resp = client.get("/")
     assert index_resp.status_code == 200
     assert "Andaaz UI" in index_resp.text
+
+
+def test_persistent_jobs_and_checkpoint_cancellation(tmp_path: Path) -> None:
+    import pytest
+
+    from andaaz.api.jobs import JobCancelled
+
+    cfg = _make_settings(tmp_path)
+    app = create_app(settings=cfg)
+    store = app.state.job_store
+    store.create("active")
+    store.set_running("active")
+    store.create("done")
+    store.set_done("done", Recipe(name="Halwa"))
+    client = TestClient(create_app(settings=cfg))
+    assert client.get("/api/jobs/done").json()["recipe"]["name"] == "Halwa"
+    assert client.post("/api/jobs/done/cancel").json()["status"] == "done"
+    assert client.post("/api/jobs/missing/cancel").status_code == 404
+    assert client.post("/api/jobs/active/cancel").json()["stage"] == "cancelled"
+    with pytest.raises(JobCancelled):
+        store.set_stage("active", "vision")
+    store.set_done("active", Recipe(name="Late"))
+    assert store.get("active").status == "failed"

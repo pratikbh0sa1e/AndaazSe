@@ -42,6 +42,8 @@ def _parse_vision_json(raw_text: str, timestamp: float, frame_path: Path) -> Vis
             frame_path=str(frame_path),
             ingredients_seen=[str(x) for x in data.get("ingredients_seen", [])],
             actions=[str(x) for x in data.get("actions", [])],
+            utensils=data.get("utensils", []),
+            portion_cue=data.get("portion_cue"),
             cues=[str(x) for x in data.get("cues", [])],
         )
     except Exception:
@@ -81,6 +83,8 @@ class GeminiVisionProvider:
             '"description" (concise visual summary), '
             '"ingredients_seen" (list of strings), '
             '"actions" (list of strings), '
+            '"utensils" (array of visible utensils), '
+            '"portion_cue" (e.g. "spoon half full" or null, never infer grams), '
             '"cues" (list of visual/sensory cues like color, steam, texture, oil shimmer).'
         )
         b64_img = base64.b64encode(image_bytes).decode("ascii")
