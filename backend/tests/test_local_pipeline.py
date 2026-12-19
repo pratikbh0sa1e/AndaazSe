@@ -90,6 +90,23 @@ def test_local_agent_devanagari_clean_and_fuzzy_evidence() -> None:
     )
 
 
+def test_sentence_kinds_filter_intro_and_aside_from_steps() -> None:
+    segments = [
+        Segment(start=0.0, end=3.0, text="Welcome back to Dadi's kitchen!"),
+        Segment(start=3.5, end=7.0, text="Kadhai mein thoda sa ghee daalo."),
+        Segment(start=7.5, end=10.0, text="Please comment and subscribe for more!"),
+    ]
+    recipe = LocalAgentProvider().synthesize_recipe(
+        segments=segments,
+        events=[],
+        job_id="kind01",
+        providers={"stt": "local", "vision": "local", "agent": "local"},
+    )
+    assert len(recipe.steps) == 1
+    assert "ghee" in recipe.steps[0].spoken.lower()
+    assert recipe.intro == ["Welcome back to Dadi's kitchen!"]
+
+
 def test_local_vision_stub_reports_zero_confidence(tmp_path: Path) -> None:
     frame = tmp_path / "f1.jpg"
     frame.write_bytes(b"JPG")

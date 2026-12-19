@@ -19,6 +19,9 @@ _EXACT_METRIC_RE = re.compile(
 )
 
 
+SentenceKind = Literal["intro", "action", "ingredient_mention", "aside"]
+
+
 class Word(BaseModel):
     """A single word-level timestamp from STT."""
 
@@ -36,6 +39,7 @@ class Segment(BaseModel):
     text: str
     speaker: str | None = None
     words: list[Word] = Field(default_factory=list)
+    kind: SentenceKind | None = None
 
 
 class VisualEvent(BaseModel):
@@ -118,6 +122,7 @@ class DraftRecipe(BaseModel):
 
     name: str
     servings: str | None = None
+    intro: list[str] = Field(default_factory=list)
     ingredients: list[Ingredient] = Field(default_factory=list)
     tools: list[str] = Field(default_factory=list)
     steps: list[RecipeStep] = Field(default_factory=list)

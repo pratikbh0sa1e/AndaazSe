@@ -11,6 +11,7 @@ from andaaz.schemas import (
     Recipe,
     RecipeStep,
     Segment,
+    SentenceKind,
     Uncertainty,
     VisualEvent,
     repair_uncertainties,
@@ -128,6 +129,72 @@ def extract_sensory_cues(text: str) -> list[str]:
     return cues
 
 
+_COOKING_VERBS: tuple[str, ...] = (
+    "heat",
+    "add",
+    "mix",
+    "cook",
+    "stir",
+    "peel",
+    "grate",
+    "mash",
+    "boil",
+    "fry",
+    "roast",
+    "grind",
+    "daal",
+    "daalo",
+    "bhuno",
+    "pakao",
+    "milao",
+    "kaat",
+    "chheel",
+    "ubalo",
+    "पका",
+    "डाल",
+    "भून",
+    "मिला",
+    "काट",
+    "छील",
+    "छिलके",
+    "मैश",
+    "पीस",
+    "गर्म",
+    "उबाल",
+)
+
+_ASIDE_KEYWORDS: tuple[str, ...] = (
+    "subscribe",
+    "comment",
+    "save",
+    "share",
+    "like",
+    "bye",
+    "सब्सक्राइब",
+    "कमेंट",
+    "सेव",
+    "शेयर",
+    "बाय",
+    "सीजन",
+)
+
+
+def classify_sentence(text: str, has_seen_cooking: bool) -> SentenceKind:
+    """Classify a sentence as intro, action, ingredient_mention, or aside."""
+    lower = text.lower()
+    if any(_contains_alias(lower, kw) for kw in _ASIDE_KEYWORDS):
+        return "aside"
+    has_verb = any(_contains_alias(lower, v) for v in _COOKING_VERBS)
+    has_ing = any(_contains_alias(lower, a) for aliases, _ in _INGREDIENT_ALIASES for a in aliases)
+    if not has_seen_cooking and not has_verb:
+        return "intro"
+    if has_verb:
+        return "action"
+    if has_ing:
+        return "ingredient_mention"
+    return "aside" if has_seen_cooking else "intro"
+
+
 def _contains_alias(lower_text: str, alias: str) -> bool:
     if alias.isascii():
         return re.search(rf"\b{re.escape(alias)}\b", lower_text) is not None
@@ -205,27 +272,41 @@ class LocalAgentProvider:
         with log_stage(logger, "agent", provider=self.name) as meta:
             grouped = build_sentences(segments)
             steps: list[RecipeStep] = []
-            for step_num, seg in enumerate(grouped, start=1):
-                action_text = seg.text
+            intro: list[str] = []
+            has_seen_cooking = False
+            for seg in grouped:
+                kind = classify_sentence(seg.text, has_seen_cooking=has_seen_cooking)
+                seg.kind = kind
+                if kind == "intro":
+                    intro.append(seg.text)
+                    continue
+                if kind != "action":
+                    if kind == "ingredient_mention":
+                        has_seen_cooking = True
+                    continue
+                has_seen_cooking = True
                 steps.append(
                     RecipeStep(
-                        step_number=step_num,
-                        instruction=action_text,
-                        spoken=action_text,
+                        step_number=len(steps) + 1,
+                        instruction=seg.text,
+                        spoken=seg.text,
                         start=seg.start,
                         end=seg.end,
-                        cues=extract_sensory_cues(action_text),
-                        uncertainties=_to_uncertainties(action_text),
+                        cues=extract_sensory_cues(seg.text),
+                        uncertainties=_to_uncertainties(seg.text),
                     )
                 )
 
             notes = ["Generated with local rule-based agent; vague quantities preserved."]
+            if intro:
+                notes.append(f"Intro omitted from steps ({len(intro)} sentence(s)).")
             if providers.get("vision") == "local":
                 notes.append("No visual analysis (local mode); no visual evidence claimed.")
 
             draft = DraftRecipe(
                 name="Dadi's Hinglish Recipe (Local Mode)",
                 servings="As prepared in video",
+                intro=intro,
                 ingredients=extract_ingredients(segments),
                 tools=extract_tools(segments),
                 steps=steps,
