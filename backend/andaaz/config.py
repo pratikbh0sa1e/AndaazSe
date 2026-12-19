@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     bedrock_vision_model_id: str = ""
 
     gemini_api_key: str = Field(default="", repr=False)
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
 
     transcribe_mode: Literal["hi", "multi", "auto"] = "hi"
     transcribe_language_options: str = "hi-IN,en-IN"

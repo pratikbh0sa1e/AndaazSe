@@ -112,7 +112,7 @@ def test_gemini_uses_header_auth_and_retries_invalid_json() -> None:
         storage_provider="local",
         agent_provider="gemini",
         gemini_api_key="FAKE-GEMINI-SECRET",
-        gemini_model="gemini-2.5-flash",
+        gemini_model="gemini-3.5-flash-lite",
     )
     recipe = GeminiAgentProvider(settings=settings, http_client=_MockClient()).synthesize_recipe(
         segments=[Segment(start=0.0, end=3.0, text="Thoda sa ghee daalo.")],
