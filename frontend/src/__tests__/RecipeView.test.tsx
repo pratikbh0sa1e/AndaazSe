@@ -16,7 +16,7 @@ describe("RecipeView and CookMode", () => {
       </ToastProvider>,
     );
 
-    expect(screen.getByText(recipe.name)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: recipe.name })).toBeInTheDocument();
     expect(
       screen.getByText(/estimates Dadi left to your judgement/i),
     ).toBeInTheDocument();

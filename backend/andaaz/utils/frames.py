@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -32,7 +33,7 @@ def extract_frames(
     interval_s: int = 8,
     max_frames: int = 40,
 ) -> list[tuple[float, Path]]:
-    """Sample 1 frame every interval_s seconds (capped at max_frames) as <=1024px JPEGs."""
+    """Sample scene cuts and regular intervals with source timestamps and a frame cap."""
     if not video_path.exists():
         raise ProviderError(
             service="frames",
@@ -50,13 +51,21 @@ def extract_frames(
     pattern = str(frames_dir / "frame_%04d.jpg")
 
     with log_stage(logger, "frames", provider="ffmpeg", interval_s=interval_s) as meta:
+        interval = max(1, interval_s)
+        # Keep the first frame and major cuts, with regular coverage in static scenes.
+        selector = (
+            f"select='isnan(prev_selected_t)+gte(t-prev_selected_t,{interval})"
+            f"+gte(t-prev_selected_t,{interval / 2})*gt(scene,0.35)',showinfo"
+        )
         cmd = [
             ffmpeg_exe,
             "-y",
             "-i",
             str(video_path),
             "-vf",
-            f"fps=1/{max(1, interval_s)}",
+            selector,
+            "-fps_mode",
+            "vfr",
             "-frames:v",
             str(max_frames),
             "-q:v",
@@ -73,12 +82,17 @@ def extract_frames(
             )
 
         raw_paths = sorted(frames_dir.glob("frame_*.jpg"))[:max_frames]
+        times = [
+            float(t) for t in re.findall(r"Parsed_showinfo[^\n]+?pts_time:([^\s]+)", proc.stderr)
+        ]
+        if len(times) < len(raw_paths):
+            raise ProviderError(service="frames", code="MissingTimestamps")
         results: list[tuple[float, Path]] = []
         total_bytes = 0
         for idx, path in enumerate(raw_paths):
             _resize_and_compress(path, max_edge=1024, quality=80)
             total_bytes += path.stat().st_size
-            timestamp = float(idx * interval_s)
+            timestamp = times[idx]
             results.append((timestamp, path))
 
         meta["frames"] = len(results)

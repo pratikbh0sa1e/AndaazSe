@@ -98,6 +98,9 @@ uv run andaaz-evidence <job_id>
 | `WHISPER_DEVICE` | `cpu` | `cpu`, `cuda` or experimental `mps` with CPU fallback |
 | `WHISPER_LANGUAGE` | `hi` | Set to empty for auto-detection |
 | `WHISPER_WORD_TIMESTAMPS` | `true` | Align steps to words and inspect word confidence |
+| `LOCAL_AGENT_MODE` | `rules` | Use `ollama` to rewrite local step instructions |
+| `LOCAL_AGENT_MODEL` | `qwen2.5:7b-instruct` | Local Ollama text model tag |
+| `RECIPE_LANGUAGE` | `Hinglish` | `English`, `Hindi` or `Hinglish` for Ollama instructions |
 | `LOCAL_VISION_MODE` | `stub` | Set to `ollama` for local frame analysis |
 | `LOCAL_VISION_MODEL` | `moondream` | Installed Ollama vision model tag |
 | `CULINARY_PRIORS_ENABLED` | `false` | Allow a low-confidence ghee ratio for carrot halwa |
@@ -108,7 +111,7 @@ uv run andaaz-evidence <job_id>
 | `LOG_MAX_BYTES` | `5242880` | Max log file size before rotation |
 | `LOG_BACKUP_COUNT` | `3` | Rotated log backups retained |
 | `VISION_MAX_WORKERS` | `4` | Concurrent Bedrock vision worker threads |
-| `FRAME_INTERVAL_S` | `8` | Seconds between sampled video frames |
+| `FRAME_INTERVAL_S` | `8` | Maximum gap between samples before the frame cap. Scene cuts can trigger earlier samples |
 | `MAX_FRAMES` | `40` | Maximum frames sampled per video |
 | `MAX_UPLOAD_MB` | `200` | Maximum multipart video upload size (MB) |
 
@@ -130,6 +133,30 @@ uv run andaaz-tail-logs
 With Ollama running on `127.0.0.1:11434`, install a vision model such as `ollama pull moondream`, set `LOCAL_VISION_MODE=ollama` in the backend environment and restart the server. The app samples frames, skips similar images and reports the actual mode on the recipe. It never downloads a model from Ollama automatically.
 
 The active job survives a same-tab refresh. Job status and finished recipes persist in `DATA_DIR/jobs.sqlite3`. Keep this directory private. Cancel stops at the next checkpoint and leaves existing files on disk. A server restart cannot resume unfinished inference.
+
+### Review and edit
+
+With both the agent and LLM set to `local`, run `ollama pull qwen2.5:7b-instruct` and select an instruction language when uploading. This activates the local editor for that job. Failed checks retain the original wording. Ingredient names, quoted speech and measurements retain their source language.
+
+Click a step time to seek the original media. Playback requires the original browser’s 30-day upload cookie. Older uploads without this cookie cannot be streamed. Keep the server private because recipe URLs are still accessible by job ID. Use **Review & edit** to correct the title, ingredients or instructions. Edits stay in the current browser. **Restore original** discards them. **Copy**, **JSON**, cook mode and **Print / Save PDF** use the displayed recipe. Select Save as PDF in the print dialog. **Original HTML** opens the server version.
+
+Batch size scales only exact numeric amounts or supported Hindi number words with known units. Vague terms, source quotes, cooking times and unverified edits stay unchanged. Reconcile any quantities mentioned in the original steps before cooking.
+
+### Benchmarks
+
+See the [local benchmark results](docs/LOCAL_BENCHMARKS.md) for speech, frame analysis and a full upload on Apple Silicon.
+
+Run from `backend` with FFmpeg installed and `data/sample.mp4` available. The ASR models must already be cached. Run each in a fresh process. The default speech window is the first 60 seconds. Use `mlx-windowed` to compare 12-second windows. MLX needs Apple Silicon.
+
+```sh
+uv run --extra local python -m scripts.benchmark faster small
+uv run --extra local python -m scripts.benchmark faster medium
+uv run --extra local python -m scripts.benchmark faster large-v3-turbo
+uv run --no-project --python 3.11 --with mlx-whisper python -m scripts.benchmark mlx mlx-community/whisper-small-mlx
+uv run python -m scripts.benchmark vision moondream
+```
+
+The speech report includes load and inference time, process peak memory and transcript segments. Visual checks use the 12 frames in `eval/gold/sample-visual.json` and count mentions of expected terms. This is a spot check. A matching word alone cannot validate an entire caption. The client memory figure excludes Ollama. Six hand-labeled text cases in `eval/gold/cooking.json` run in CI without model downloads.
 
 ## Known Limitations
 

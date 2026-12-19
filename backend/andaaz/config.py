@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     transcribe_mode: Literal["hi", "multi", "auto"] = "hi"
     transcribe_language_options: str = "hi-IN,en-IN"
 
+    local_agent_mode: Literal["rules", "ollama"] = "rules"
+    local_agent_model: str = "qwen2.5:7b-instruct"
+    recipe_language: Literal["English", "Hindi", "Hinglish"] = "Hinglish"
     local_vision_mode: Literal["stub", "ollama"] = "stub"
     local_vision_model: str = "moondream"
     culinary_priors_enabled: bool = False

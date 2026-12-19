@@ -50,6 +50,8 @@
 | Local Whisper STT | `andaaz/providers/stt_local.py` | Cached `faster-whisper` local transcription |
 | Bedrock vision | `andaaz/providers/vision_aws.py` | Concurrent Bedrock `converse` frame analysis with per-frame error isolation |
 | Gemini vision | `andaaz/providers/vision_gemini.py` | Concurrent Gemini REST frame analysis with `tenacity` retries and per-frame isolation |
+| Local instruction editor | `andaaz/providers/agent_ollama.py` | Rewrites rule-based steps in batches of eight. Preserves source text and timestamps. Rejects mismatched quantities, known ingredients and monitored actions. |
+| Local inference transport | `andaaz/providers/ollama.py` | Loopback HTTP client shared by text and vision. |
 | Local vision | `andaaz/providers/vision_local.py` | Ollama at 512 px maximum edge with histogram filtering and zero-confidence stub fallback |
 | Local rule agent | `andaaz/providers/agent_local.py` | Deterministic pause grouping, sensory cue extraction, and vague-term preservation |
 | Gemini agent | `andaaz/providers/agent_gemini.py` | Non-AWS Google Gemini REST synthesizer using `x-goog-api-key` header and JSON mode |
@@ -71,8 +73,8 @@
 # Provider switch (~10 lines in andaaz/providers/factory.py)
 storage = S3StorageProvider(...) if cfg.storage_provider == "s3" else LocalStorageProvider(...)
 stt     = AWSTranscribeProvider(...) if cfg.stt_provider == "aws" else LocalWhisperSTTProvider(...)
-vision  = AWSBedrockVisionProvider(...) if cfg.vision_provider == "aws" else LocalVisionProvider()
-agent   = StrandsBedrockAgentProvider(...) if (cfg.agent_provider == "strands" and cfg.llm_provider == "bedrock") else LocalAgentProvider()
+vision  = get_vision_provider(cfg)  # local, Gemini or Bedrock
+agent   = get_agent_provider(cfg)   # rules, Ollama, Gemini or Strands
 ```
 
 | Capability | Protocol | Local implementation | AWS implementation | Selecting env var(s) |
@@ -80,7 +82,7 @@ agent   = StrandsBedrockAgentProvider(...) if (cfg.agent_provider == "strands" a
 | `stt` | `STTProvider` | `LocalWhisperSTTProvider` (`local`) | `AWSTranscribeProvider` (`aws`) | `STT_PROVIDER` |
 | `vision` | `VisionProvider` | `LocalVisionProvider` (`local`) / `GeminiVisionProvider` (`gemini`) | `AWSBedrockVisionProvider` (`aws`) | `VISION_PROVIDER` |
 | `storage` | `StorageProvider` | `LocalStorageProvider` (`local`) | `S3StorageProvider` (`s3`) | `STORAGE_PROVIDER` |
-| `agent` | `AgentProvider` | `LocalAgentProvider` (`local`) / `GeminiAgentProvider` (`gemini`) | `StrandsBedrockAgentProvider` (`strands` + `bedrock` or `gemini`) | `AGENT_PROVIDER`, `LLM_PROVIDER` |
+| `agent` | `AgentProvider` | `LocalAgentProvider` or `OllamaAgentProvider` (`local`) / `GeminiAgentProvider` (`gemini`) | `StrandsBedrockAgentProvider` (`strands` + `bedrock` or `gemini`) | `AGENT_PROVIDER`, `LLM_PROVIDER` |
 
 ## API routes
 
@@ -88,6 +90,7 @@ agent   = StrandsBedrockAgentProvider(...) if (cfg.agent_provider == "strands" a
 |---|---|
 | `GET /api/health` | Returns `{"status": "ok", "providers": {...}}` |
 | `POST /api/process` | Validates multipart upload (`.mp4/.mov/.mkv/.webm/.wav`), queues background job, returns `{job_id}` |
+| `GET /api/jobs/{job_id}/source` | Streams original uploaded media for timestamp navigation. Supports HTTP ranges. |
 | `POST /api/jobs/{job_id}/cancel` | Marks an active job failed with stage `cancelled`. Stops cooperatively at a checkpoint. |
 | `GET /api/jobs/{job_id}` | Returns `{job_id, status, stage, recipe?, error?}` (`queued\|running\|done\|failed`) |
 | `GET /api/recipes/{job_id}` | Returns validated `Recipe` JSON |
@@ -103,10 +106,17 @@ All variables defined in `backend/.env.example`:
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `AWS_REGION`, `ANDAAZ_BUCKET`
 - `BEDROCK_LLM_MODEL_ID`, `BEDROCK_VISION_MODEL_ID`
 - `TRANSCRIBE_MODE`, `TRANSCRIBE_LANGUAGE_OPTIONS`
+- `LOCAL_AGENT_MODE`, `LOCAL_AGENT_MODEL`, `RECIPE_LANGUAGE`
 - `LOCAL_VISION_MODE`, `LOCAL_VISION_MODEL`, `CULINARY_PRIORS_ENABLED`
 - `WHISPER_LANGUAGE`, `WHISPER_WORD_TIMESTAMPS`, `WHISPER_MODEL`, `WHISPER_DEVICE`, `DATA_DIR`, `OUT_DIR`
 - `LOG_LEVEL`, `LOG_FILE`, `LOG_MAX_BYTES`, `LOG_BACKUP_COUNT`
 - `VISION_MAX_WORKERS`, `FRAME_INTERVAL_S`, `MAX_FRAMES`, `MAX_UPLOAD_MB`
+
+## Local review and playback
+
+FFmpeg selects the first frame, scene changes after half an interval and regular samples up to the frame cap. The pipeline reads the selected frames’ presentation timestamps from FFmpeg. Moondream captions are parsed for known labels. Other vision models can supply structured fill cues. Two distinct frame times are required for a visual-only ingredient suggestion, which is always flagged and unmeasured.
+
+The web client saves a reviewed copy per job and generation time in browser storage. Edits never replace the server recipe. Scaling derives a presentation copy from the base batch. Original video access requires a per-upload HttpOnly cookie valid for 30 days. SQLite stores its digest separately from job metadata. This deployment has no user authentication. Restrict access to trusted users.
 
 ## Vague-term policy
 

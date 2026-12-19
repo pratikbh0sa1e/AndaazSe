@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import secrets
 import sqlite3
 from pathlib import Path
 from threading import Lock
@@ -41,6 +43,8 @@ class JobStore:
             self.db.execute("""CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY, status TEXT, stage TEXT, recipe TEXT, error TEXT,
                 owner INTEGER)""")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS media_access (
+                job_id TEXT PRIMARY KEY REFERENCES jobs(id), digest BLOB NOT NULL)""")
             owners = self.db.execute(
                 "SELECT DISTINCT owner FROM jobs WHERE status IN ('queued','running')"
             ).fetchall()
@@ -56,12 +60,26 @@ class JobStore:
                 except PermissionError:
                     continue
 
-    def create(self, job_id: str) -> JobRecord:
+    def create(self, job_id: str, media_token: str | None = None) -> JobRecord:
         with self._lock, self.db:
             self.db.execute(
                 "INSERT INTO jobs VALUES (?, 'queued','queued',NULL,NULL,?)", (job_id, os.getpid())
             )
+            if media_token:
+                self.db.execute(
+                    "INSERT INTO media_access VALUES (?,?)",
+                    (job_id, hashlib.sha256(media_token.encode()).digest()),
+                )
         return JobRecord(job_id=job_id)
+
+    def can_stream(self, job_id: str, media_token: str) -> bool:
+        with self._lock:
+            row = self.db.execute(
+                "SELECT digest FROM media_access WHERE job_id=?", (job_id,)
+            ).fetchone()
+        return row is not None and secrets.compare_digest(
+            row[0], hashlib.sha256(media_token.encode()).digest()
+        )
 
     def get(self, job_id: str) -> JobRecord | None:
         with self._lock:

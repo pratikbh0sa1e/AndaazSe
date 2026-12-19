@@ -187,14 +187,16 @@ async function parseErrorMessage(resp: Response, fallback: string): Promise<stri
 export async function uploadVideo(
   file: File,
   onProgress?: (percent: number) => void,
+  language = "",
 ): Promise<string> {
   const form = new FormData();
   form.append("file", file);
+  const url = language ? `/api/process?language=${encodeURIComponent(language)}` : "/api/process";
 
   if (onProgress && typeof XMLHttpRequest !== "undefined") {
     return new Promise<string>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/process");
+      xhr.open("POST", url);
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable && event.total > 0) {
           onProgress(Math.round((event.loaded / event.total) * 100));
@@ -229,7 +231,7 @@ export async function uploadVideo(
     });
   }
 
-  const resp = await fetch("/api/process", {
+  const resp = await fetch(url, {
     method: "POST",
     body: form,
   });

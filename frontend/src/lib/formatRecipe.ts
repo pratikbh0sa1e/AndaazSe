@@ -19,7 +19,7 @@ export function formatTimeRange(
 export function recipeToPlainText(recipe: Recipe): string {
   const lines: string[] = [recipe.name];
   if (recipe.servings) lines.push(`Servings: ${recipe.servings}`);
-  lines.push("", "INGREDIENTS (Dadi's original quantities preserved):");
+  lines.push("", "INGREDIENTS:");
   for (const ing of recipe.ingredients) {
     const flag = ing.uncertainties.some(u => u.term === "unclear ingredient")
       ? " [Check transcript]"

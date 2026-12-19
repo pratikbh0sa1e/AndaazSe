@@ -1,0 +1,8 @@
+[
+  {"speech":"एक किलो गाजर काट लो।","ingredient":"Gajar (carrots)","qty":"एक किलो","kind":"exact"},
+  {"speech":"Kadhai mein thoda sa ghee daalo.","ingredient":"Ghee","qty":"thoda sa","kind":"vague"},
+  {"speech":"Add 2 cups milk.","ingredient":"Doodh (milk)","qty":"2 cups","kind":"exact"},
+  {"speech":"चीनी डाल दो।","ingredient":"Cheeni (sugar)","qty":"not stated","kind":"unspecified"},
+  {"speech":"Ab andaza se namak daalo.","ingredient":"Namak (salt)","qty":"andaza se","kind":"vague"},
+  {"speech":"लगभग 200 ग्राम पनीर डाल दो।","ingredient":"Paneer","qty":"लगभग 200 ग्राम","kind":"approximate"}
+]

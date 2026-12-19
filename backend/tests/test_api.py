@@ -93,6 +93,14 @@ def test_upload_poll_done_and_recipe_endpoints(tmp_path: Path) -> None:
     assert job_resp.json()["status"] == "done"
     assert job_resp.json()["recipe"]["name"] == "Dadi's Halwa"
 
+    source = client.get(f"/api/jobs/{job_id}/source", headers={"Range": "bytes=0-3"})
+    assert source.status_code == 206 and source.content == b"fake"
+    assert TestClient(app).get(f"/api/jobs/{job_id}/source").status_code == 404
+    assert "HttpOnly" in resp.headers["set-cookie"]
+    client.cookies.clear()
+    assert client.get(f"/api/jobs/{job_id}/source").status_code == 404
+    assert client.get("/api/jobs/aaaaaaaaaaaa/source").status_code == 404
+
     json_resp = client.get(f"/api/recipes/{job_id}")
     assert json_resp.status_code == 200
     assert json_resp.json()["job_id"] == job_id

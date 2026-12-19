@@ -28,6 +28,7 @@ function AndaazAppContent() {
   });
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
   const [loadingRecentId, setLoadingRecentId] = useState<string | null>(null);
+  const [language, setLanguage] = useState("");
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [healthProviders, setHealthProviders] = useState<Record<string, string>>({});
@@ -54,7 +55,7 @@ function AndaazAppContent() {
     setSelectedRecipe(null);
     setUploadProgress(0);
     try {
-      const id = await uploadVideo(file, (pct) => setUploadProgress(pct));
+      const id = await uploadVideo(file, (pct) => setUploadProgress(pct), language);
       setJobId(id);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Upload failed.";
@@ -135,7 +136,7 @@ function AndaazAppContent() {
 
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 sm:py-10">
         {activeRecipe ? (
-          <RecipeView recipe={activeRecipe} onReset={handleReset} />
+          <RecipeView key={activeRecipe.job_id} recipe={activeRecipe} onReset={handleReset} onReview={addRecent} />
         ) : isProcessing && jobId ? (
           <StageStepper
             jobId={jobId}
@@ -172,6 +173,17 @@ function AndaazAppContent() {
               </div>
             </section>
 
+            {healthProviders.agent === "local" && healthProviders.llm === "local" && (
+              <label className="flex flex-wrap items-center justify-center gap-3 text-sm font-medium">
+                Instruction language
+                <select className="rounded-lg border bg-[var(--surface)] p-2" value={language}
+                  disabled={uploadProgress !== null} onChange={e => setLanguage(e.target.value)}>
+                  <option value="">Server default</option>
+                  {["English", "Hindi", "Hinglish"].map(lang =>
+                    <option value={lang} key={lang}>{lang} · local Ollama</option>)}
+                </select>
+              </label>
+            )}
             <UploadDropzone
               onFileSelected={(f) => void handleFileSelected(f)}
               disabled={uploadProgress !== null}

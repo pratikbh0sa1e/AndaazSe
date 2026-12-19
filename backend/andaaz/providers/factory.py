@@ -6,6 +6,7 @@ from andaaz.agent_strands import StrandsBedrockAgentProvider
 from andaaz.config import Settings
 from andaaz.providers.agent_gemini import GeminiAgentProvider
 from andaaz.providers.agent_local import LocalAgentProvider
+from andaaz.providers.agent_ollama import OllamaAgentProvider
 from andaaz.providers.base import AgentProvider, StorageProvider, STTProvider, VisionProvider
 from andaaz.providers.storage_local import LocalStorageProvider
 from andaaz.providers.storage_s3 import S3StorageProvider
@@ -45,4 +46,6 @@ def get_agent_provider(settings: Settings) -> AgentProvider:
         return StrandsBedrockAgentProvider(settings=settings)
     if settings.agent_provider == "gemini" or settings.llm_provider == "gemini":
         return GeminiAgentProvider(settings=settings)
+    if settings.agent_provider == "local" and settings.local_agent_mode == "ollama":
+        return OllamaAgentProvider(settings)
     return LocalAgentProvider()

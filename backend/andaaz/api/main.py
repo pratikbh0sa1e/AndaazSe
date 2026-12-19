@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
+import secrets
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Literal
 
 from fastapi import BackgroundTasks, FastAPI, File, Request, Response, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -186,14 +188,33 @@ def _register_process_routes(
 
     @app.post("/api/process", response_model=ProcessResponse)
     async def start_process(
+        request: Request,
+        response: Response,
         background_tasks: BackgroundTasks,
+        language: Literal["English", "Hindi", "Hinglish"] | None = None,
         file: UploadFile = File(...),  # noqa: B008
     ) -> ProcessResponse:
         job_id = get_job_id() or new_job_id()
         video_path = await _save_validated_upload(file, job_id=job_id, settings=cfg)
-        store.create(job_id)
+        if language and cfg.agent_provider == "local" and cfg.llm_provider == "local":
+            settings = cfg.model_copy(
+                update={"recipe_language": language, "local_agent_mode": "ollama"}
+            )
+        else:
+            settings = cfg
+        token = secrets.token_urlsafe(32)
+        store.create(job_id, media_token=token)
+        response.set_cookie(
+            "andaaz_media",
+            token,
+            httponly=True,
+            samesite="strict",
+            secure=request.url.scheme == "https",
+            max_age=30 * 86400,
+            path=f"/api/jobs/{job_id}/source",
+        )
         background_tasks.add_task(
-            _run_job_in_background, job_id, video_path, cfg, store, pipeline_runner
+            _run_job_in_background, job_id, video_path, settings, store, pipeline_runner
         )
         return ProcessResponse(job_id=job_id)
 
@@ -210,6 +231,25 @@ def _register_job_routes(app: FastAPI, store: JobStore) -> None:
     def cancel_job(job_id: str) -> JobRecord:
         store.cancel(job_id)
         return get_job(job_id)
+
+
+def _register_source(app: FastAPI, cfg: Settings, store: JobStore) -> None:
+    @app.get("/api/jobs/{job_id}/source")
+    def get_source(job_id: str, request: Request) -> FileResponse:
+        token = request.cookies.get("andaaz_media", "")
+        if not re.fullmatch("[0-9a-f]{12}", job_id) or not store.can_stream(job_id, token):
+            raise NotFoundError("No source for this job.")
+        for suffix in ALLOWED_EXTENSIONS:
+            path = cfg.data_dir / "uploads" / (job_id + suffix)
+            if path.is_file() and not path.is_symlink():
+                return FileResponse(
+                    path,
+                    headers={
+                        "Cache-Control": "private, no-store",
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                )
+        raise NotFoundError("Source file unavailable.")
 
 
 def _register_recipe_routes(app: FastAPI, cfg: Settings, store: JobStore) -> None:
@@ -255,6 +295,7 @@ def create_app(
     _register_error_handlers(app)
     _register_process_routes(app, cfg, store, pipeline_runner)
     _register_job_routes(app, store)
+    _register_source(app, cfg, store)
     _register_recipe_routes(app, cfg, store)
 
     frontend_dist = dist_dir or (REPO_ROOT / "frontend" / "dist")

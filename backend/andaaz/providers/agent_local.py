@@ -42,10 +42,15 @@ _SENSORY_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 # Genuine Roman/English/Devanagari ingredient vocabulary (no clip-specific ASR typos).
 _INGREDIENT_ALIASES: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("gajar", "carrot", "carrots", "गाजर"), "Gajar (carrots)"),
+    (("gajar", "gaajar", "carrot", "carrots", "गाजर"), "Gajar (carrots)"),
     (("kesar", "saffron", "केसर"), "Kesar (saffron)"),
     (("cream", "malai", "मलाई"), "Malai (cream)"),
     (("ghee", "घी"), "Ghee"),
+    (("onion", "onions", "pyaaz", "pyaz", "प्याज़", "प्याज"), "Pyaaz (onion)"),
+    (("tomato", "tomatoes", "tamatar", "टमाटर"), "Tamatar (tomato)"),
+    (("capsicum", "bell pepper", "shimla mirch", "शिमला मिर्च"), "Shimla mirch (bell pepper)"),
+    (("ginger", "adrak", "अदरक"), "Adrak (ginger)"),
+    (("garlic", "lehsun", "लहसुन"), "Lehsun (garlic)"),
     (("doodh", "milk", "दूध"), "Doodh (milk)"),
     (("cheeni", "sugar", "चीनी"), "Cheeni (sugar)"),
     (("mishri", "मिश्री"), "Mishri (rock sugar)"),
@@ -53,8 +58,8 @@ _INGREDIENT_ALIASES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("khoya", "mawa", "खोया", "मावा"), "Khoya / Mawa"),
     (("beetroot", "beet", "chukandar", "चुकंदर", "चुकन्दर"), "Chukandar (beetroot)"),
     (("elaichi", "cardamom", "इलायची", "इलाइची"), "Elaichi (cardamom)"),
-    (("kaju", "cashew", "काजू"), "Kaju (cashews)"),
-    (("badam", "almond", "बादाम"), "Badam (almonds)"),
+    (("kaju", "cashew", "cashews", "काजू"), "Kaju (cashews)"),
+    (("badam", "almond", "almonds", "बादाम"), "Badam (almonds)"),
     (("pista", "पिस्ता"), "Pista (pistachios)"),
     (("kishmish", "raisins", "किशमिश"), "Kishmish (raisins)"),
     (("namak", "salt", "नमक"), "Namak (salt)"),
@@ -246,7 +251,7 @@ def _adjacent_amount(segments: list[Segment], idx: int) -> Segment | None:
     if idx + 1 >= len(segments):
         return None
     current, following = segments[idx : idx + 2]
-    if following.start - current.end > 2 or len(_labels(current.text)) != 1:
+    if following.start - current.end > 2 or len(ingredient_labels(current.text)) != 1:
         return None
     amount = following.text.strip(" .,!?।")
     parsed = parse_explicit_quantities(amount)
@@ -255,13 +260,14 @@ def _adjacent_amount(segments: list[Segment], idx: int) -> Segment | None:
     if (
         idx + 2 < len(segments)
         and segments[idx + 2].start - following.end <= 2
-        and _labels(segments[idx + 2].text)
+        and ingredient_labels(segments[idx + 2].text)
     ):
         return None
     return following
 
 
-def _labels(text: str) -> list[str]:
+def ingredient_labels(text: str) -> list[str]:
+    """Match transcript and visual ingredient vocabulary across supported languages."""
     lower = text.lower()
     return [
         label
@@ -340,7 +346,7 @@ def extract_ingredients(segments: list[Segment]) -> list[Ingredient]:
             r"[,;?!।]+|(?<!\d)\.|\.(?!\d)|\band\b|\baur\b|और", seg.text, flags=re.IGNORECASE
         )
         for clause in clauses:
-            labels = _labels(clause)
+            labels = ingredient_labels(clause)
             if not labels and (suggestion := _possible_ingredient(clause)):
                 possible[suggestion.item.removeprefix("Possible ")] = suggestion
             for label in labels:
@@ -394,6 +400,33 @@ def extract_tools(segments: list[Segment]) -> list[str]:
         if any(_contains_alias(full_text, a) for a in aliases)
     ]
     return tools
+
+
+def corroborate_ingredients(recipe: Recipe, events: list[VisualEvent]) -> None:
+    """Treat frame labels as suggestions, never measurements."""
+    seen: dict[str, set[float]] = {}
+    for e in events:
+        if e.confidence > 0:
+            for label in ingredient_labels(" ".join(e.ingredients_seen)):
+                seen.setdefault(label, set()).add(e.timestamp)
+    for item in recipe.ingredients:
+        labels = ingredient_labels(item.item)
+        if len(labels) != 1:
+            continue
+        times = seen.pop(labels[0], set())
+        if times:
+            item.note = " ".join(filter(None, [item.note, f"Also detected at {min(times):.1f}s."]))
+    for label, times in seen.items():
+        if len(times) >= 2:
+            evidence = f"Visual detections at {min(times):.1f}s and {max(times):.1f}s."
+            recipe.ingredients.append(
+                Ingredient(
+                    item="Possible " + label,
+                    qty="not stated",
+                    note="Verify in video. " + evidence,
+                    uncertainties=[Uncertainty(term="unclear ingredient", evidence=evidence)],
+                )
+            )
 
 
 class LocalAgentProvider:

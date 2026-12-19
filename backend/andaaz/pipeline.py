@@ -10,7 +10,7 @@ from typing import TypeVar
 from andaaz.config import Settings, load_settings, validate_startup
 from andaaz.errors import ConfigError, InputError, ProviderError
 from andaaz.logging_conf import get_logger, log_stage
-from andaaz.providers.agent_local import LocalAgentProvider
+from andaaz.providers.agent_local import LocalAgentProvider, corroborate_ingredients
 from andaaz.providers.base import (
     AgentProvider,
     StorageProvider,
@@ -222,6 +222,7 @@ def build_recipe(
         resolved.labels,
         "agent",
     )
+    corroborate_ingredients(recipe, events)
     return review_recipe(recipe, segments, events, cfg.culinary_priors_enabled)
 
 

@@ -6,6 +6,7 @@ import base64
 import http.client
 import io
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,9 @@ from PIL import Image
 
 from andaaz.config import Settings
 from andaaz.logging_conf import get_logger, log_stage, stage_checkpoint
+from andaaz.providers.agent_local import ingredient_labels
 from andaaz.providers.base import VisionResult
+from andaaz.providers.ollama import request as _request
 from andaaz.schemas import VisualEvent
 
 logger = get_logger("providers.vision_local")
@@ -22,24 +25,47 @@ cues, ingredients_seen, actions, utensils_visible (arrays of strings), portion_c
 (e.g. "spoon half full", or null). Identify the utensil being poured, never guess grams."""
 
 
-def _request(route: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-    connection = http.client.HTTPConnection("127.0.0.1", 11434, timeout=60 if body else 2)
-    try:
-        connection.request(
-            "POST" if body else "GET",
-            route,
-            json.dumps(body) if body else None,
-            {"Content-Type": "application/json"},
-        )
-        response = connection.getresponse()
-        if response.status != 200:
-            raise ValueError("Ollama request failed")
-        result = json.loads(response.read())
-        if not isinstance(result, dict):
-            raise ValueError("Expected JSON object")
-        return result
-    finally:
-        connection.close()
+def _caption(raw: str) -> dict[str, Any]:
+    """Moondream follows caption prompts better than JSON. Never infer a fill level."""
+    text = raw.strip()
+    if len(text.split()) < 4 or text.startswith(("{", "[")):
+        raise ValueError("Invalid frame caption")
+    observed = re.split(r"\b(?:might|could|possibly|probably|likely)\b", text, flags=re.I)[0]
+    return {
+        "description": text[:400],
+        "ingredients_seen": ingredient_labels(observed),
+        "utensils_visible": re.findall(
+            r"\b(?:spoon|pot|ladle|pan|glass|cup|cooker|bowl|knife|peeler|masher)\b", observed, re.I
+        ),
+        "actions": re.findall(r"\b(?:cutting|pouring|peeling|mashing|stirring)\b", observed, re.I),
+        "cues": re.findall(r"\b(?:bubbling|steaming|golden brown|simmering)\b", observed, re.I),
+    }
+
+
+def _observe(model: str | None, image: str) -> dict[str, Any]:
+    caption = (model or "").split(":")[0] == "moondream"
+    payload: dict[str, Any] = {
+        "model": model,
+        "prompt": (
+            "What is happening in this cooking video? Name the ingredients and utensils."
+            if caption
+            else PROMPT
+        ),
+        "stream": False,
+        "images": [image],
+        "options": {"temperature": 0, "num_predict": 200},
+    }
+    if not caption:
+        payload["format"] = "json"
+    raw = _request("/api/generate", payload)["response"]
+    if not isinstance(raw, str):
+        raise ValueError("Invalid response")
+    if caption and not raw.lstrip().startswith("{"):
+        return _caption(raw)
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError("Invalid observation")
+    return data
 
 
 class LocalVisionProvider:
@@ -74,14 +100,7 @@ class LocalVisionProvider:
                 previous = histogram
                 buf = io.BytesIO()
                 rgb.save(buf, "JPEG")
-            payload = {
-                "model": self.model,
-                "prompt": PROMPT,
-                "format": "json",
-                "stream": False,
-                "images": [base64.b64encode(buf.getvalue()).decode()],
-            }
-            data = json.loads(_request("/api/generate", payload)["response"])
+            data = _observe(self.model, base64.b64encode(buf.getvalue()).decode())
             if (
                 not isinstance(data, dict)
                 or not isinstance(data.get("description"), str)
