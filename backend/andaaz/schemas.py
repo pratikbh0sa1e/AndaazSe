@@ -20,6 +20,7 @@ _EXACT_METRIC_RE = re.compile(
 
 
 SentenceKind = Literal["intro", "action", "ingredient_mention", "aside"]
+QuantityKind = Literal["exact", "approximate", "vague", "unspecified"]
 
 
 class Word(BaseModel):
@@ -84,6 +85,9 @@ class Ingredient(BaseModel):
     item: str
     qty: str
     note: str | None = None
+    quantity_kind: QuantityKind = "unspecified"
+    quantity_text: str | None = None
+    source_span: str | None = None
     uncertainties: list[Uncertainty] = Field(default_factory=list)
 
 

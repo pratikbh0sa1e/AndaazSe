@@ -17,6 +17,10 @@ from andaaz.schemas import (
     repair_uncertainties,
 )
 from andaaz.utils.alignment import build_sentences
+from andaaz.utils.quantities import (
+    parse_explicit_quantities,
+    verify_quantity_grounding,
+)
 from andaaz.utils.vague import find_vague_matches
 
 logger = get_logger("providers.agent_local")
@@ -66,11 +70,6 @@ _TOOL_ALIASES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("karchi", "spatula", "spoon", "कड़छी", "चम्मच"), "spoon"),
     (("kaddukas", "grater", "कद्दूकस"), "grater"),
     (("bowl", "कटोरा", "बाउल"), "bowl"),
-)
-
-_EXACT_QTY_RE = re.compile(
-    r"\b\d+(?:\.\d+)?\s*(?:kg|g|gm|gms|grams|ml|l|cup|cups|tbsp|tsp|spoon|spoons)\b",
-    re.IGNORECASE,
 )
 
 
@@ -201,46 +200,111 @@ def _contains_alias(lower_text: str, alias: str) -> bool:
     return alias in lower_text
 
 
+def _bind_quantity_in_sentence(
+    text: str,
+    source_span: str,
+) -> tuple[str, str, str | None, list[Uncertainty]]:
+    """Determine (display_qty, quantity_kind, quantity_text, uncertainties) for a sentence."""
+    parsed = parse_explicit_quantities(text)
+    if parsed:
+        chosen = parsed[0]
+        uncertainties = (
+            [Uncertainty(term="lagbhag", interpretation=chosen.text, confidence="low")]
+            if chosen.kind == "approximate"
+            else []
+        )
+        return chosen.text, chosen.kind, chosen.text, uncertainties
+
+    vague_matches = find_vague_matches(text)
+    if vague_matches:
+        chosen_v = vague_matches[0]
+        uncertainties = [
+            Uncertainty(
+                term=m.term,
+                interpretation=None,
+                evidence=GARBLED_EVIDENCE if m.fuzzy else None,
+                confidence="low",
+            )
+            for m in vague_matches
+        ]
+        # Display canonical vague term in qty; raw wording remains in step.spoken.
+        return chosen_v.term, "vague", chosen_v.term, uncertainties
+
+    del source_span
+    return "not stated", "unspecified", None, []
+
+
+def _find_adjacent_quantity(
+    segments: list[Segment],
+    idx: int,
+) -> tuple[str, str, str | None, list[Uncertainty]] | None:
+    for n_idx in (idx - 1, idx + 1):
+        if not (0 <= n_idx < len(segments)):
+            continue
+        parsed = parse_explicit_quantities(segments[n_idx].text)
+        if not parsed:
+            continue
+        qty_text = parsed[0].text
+        kind = parsed[0].kind
+        uncs = (
+            [Uncertainty(term="lagbhag", interpretation=qty_text, confidence="low")]
+            if kind == "approximate"
+            else []
+        )
+        return qty_text, kind, qty_text, uncs
+    return None
+
+
+def _build_ingredient(
+    label: str,
+    clause: str,
+    segments: list[Segment],
+    idx: int,
+) -> Ingredient:
+    seg = segments[idx]
+    span_label = f"s{idx}:{seg.start:.1f}-{seg.end:.1f}s"
+    qty, kind, qty_text, uncertainties = _bind_quantity_in_sentence(clause, span_label)
+    if kind == "unspecified":
+        adj = _find_adjacent_quantity(segments, idx)
+        if adj is not None:
+            qty, kind, qty_text, uncertainties = adj
+
+    ing = Ingredient(
+        item=label,
+        qty=qty,
+        quantity_kind=kind,  # type: ignore[arg-type]
+        quantity_text=qty_text,
+        source_span=span_label,
+        uncertainties=uncertainties,
+    )
+    if kind in {"exact", "approximate"} and qty_text:
+        context_span = " ".join(
+            segments[n_idx].text for n_idx in (idx - 1, idx, idx + 1) if 0 <= n_idx < len(segments)
+        )
+        ing = verify_quantity_grounding(ing, context_span)
+    return ing
+
+
 def extract_ingredients(segments: list[Segment]) -> list[Ingredient]:
-    """Extract ingredients keeping qty as canonical vague term or exact spoken metric."""
+    """Extract ingredients bound to the nearest quantity in the same or adjacent sentence."""
     found: dict[str, Ingredient] = {}
-    for seg in segments:
+    for idx, seg in enumerate(segments):
         clauses = re.split(r"[,.;?!।]+|\band\b|\baur\b|और", seg.text, flags=re.IGNORECASE)
         for clause in clauses:
             lower = clause.lower()
             for aliases, label in _INGREDIENT_ALIASES:
                 if label in found or not any(_contains_alias(lower, a) for a in aliases):
                     continue
-                vague_matches = find_vague_matches(clause)
-                exact_match = _EXACT_QTY_RE.search(clause)
-                if vague_matches:
-                    # Use canonical vague term in qty; raw ASR wording stays in step.spoken.
-                    qty = vague_matches[0].term
-                    uncertainties = [
-                        Uncertainty(
-                            term=m.term,
-                            interpretation=None,
-                            evidence=GARBLED_EVIDENCE if m.fuzzy else None,
-                            confidence="low",
-                        )
-                        for m in vague_matches
-                    ]
-                elif exact_match:
-                    qty = exact_match.group(0).strip()
-                    uncertainties = []
-                else:
-                    qty = "as needed"
-                    uncertainties = [Uncertainty(term="as needed", confidence="low")]
-
-                found[label] = Ingredient(item=label, qty=qty, uncertainties=uncertainties)
+                found[label] = _build_ingredient(label, clause, segments, idx)
 
     if found:
         return list(found.values())
     return [
         Ingredient(
             item="Ingredients per spoken transcript",
-            qty="andaza",
-            uncertainties=[Uncertainty(term="andaza", confidence="low")],
+            qty="not stated",
+            quantity_kind="unspecified",
+            uncertainties=[],
         )
     ]
 
