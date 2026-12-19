@@ -82,7 +82,8 @@ Rules:
 - Flag every vague term (thoda, andaza, kuch, chutki, lagbhag, swad anusar, jitna chahiye)
   with an Uncertainty.
 - Put greeting/hook sentences in `intro`, and closing CTA sentences in `notes`, not in `steps`.
-- If visual events are empty or marked "local stub", set `evidence` to null.
+- If visual events are empty or marked "local stub", set BOTH `evidence` and `interpretation`
+  to null (do NOT put gram/ml numbers in `Uncertainty.interpretation` without visual evidence).
 """
 
 
