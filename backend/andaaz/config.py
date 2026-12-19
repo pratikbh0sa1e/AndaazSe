@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Literal  # Any: accepts optional injected/stubbed boto3 STS client
 
@@ -30,7 +31,7 @@ class Settings(BaseSettings):
     )
 
     stt_provider: Literal["aws", "local"] = "aws"
-    vision_provider: Literal["aws", "local"] = "aws"
+    vision_provider: Literal["aws", "gemini", "local"] = "aws"
     llm_provider: Literal["bedrock", "gemini", "local"] = "bedrock"
     storage_provider: Literal["s3", "local"] = "s3"
     agent_provider: Literal["strands", "gemini", "local"] = "strands"
@@ -71,6 +72,14 @@ class Settings(BaseSettings):
             or self.storage_provider == "s3"
         )
 
+    def uses_gemini(self) -> bool:
+        """Return True if any configured provider requires a Gemini API key."""
+        return (
+            self.vision_provider == "gemini"
+            or self.llm_provider == "gemini"
+            or self.agent_provider == "gemini"
+        )
+
     @property
     def language_options_list(self) -> list[str]:
         """Parse comma-separated Transcribe language options."""
@@ -109,7 +118,14 @@ def _is_placeholder(value: str) -> bool:
 
 
 def validate_startup(settings: Settings, sts_client: Any | None = None) -> str | None:
-    """Validate required config and verify AWS credentials when AWS providers are active."""
+    """Validate required config and verify credentials for active providers."""
+    if settings.uses_gemini():
+        key = settings.gemini_api_key.strip() or os.environ.get("GOOGLE_API_KEY", "").strip()
+        if not key:
+            raise ConfigError(
+                "GEMINI_API_KEY (or GOOGLE_API_KEY) must be set when using Gemini providers."
+            )
+
     if not settings.uses_aws():
         return None
 

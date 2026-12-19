@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Any, Literal  # Any: wraps untyped Strands tool decorators & test agent factory
 
 from pydantic import ValidationError
 from strands import Agent, tool
 from strands.models import BedrockModel
+from strands.models.gemini import GeminiModel
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from andaaz.config import Settings
-from andaaz.errors import ProviderError, map_boto_error
+from andaaz.errors import ConfigError, ProviderError, map_boto_error
 from andaaz.logging_conf import get_logger, log_stage
 from andaaz.schemas import (
     DraftRecipe,
@@ -38,9 +41,12 @@ Rules:
 4. NEVER invent gram or ml measurements for vague terms unless supported by visual evidence;
    if visual evidence supports an estimate, put it in `Uncertainty.interpretation` with
    `confidence` <= "medium", and keep `qty` as Dadi's original phrase.
+   If visual events are empty or "local stub", set both `evidence` and `interpretation` to null.
 5. Call `flag_uncertainty` for every vague term, citing the nearest visual evidence and timestamp.
 6. Write for a beginner in clean English while retaining meaningful Hinglish terms.
-7. Output one `RecipeStep` per distinct cooking action, including `spoken`, `start`, and `end`.
+7. Extract EVERY cooking action sentence (even if ASR Hindi spelling is noisy) as one `RecipeStep`
+   with `spoken`, `start`, and `end`, and extract EVERY ingredient and tool mentioned. Put
+   greeting/hook lines in `intro` and closing CTA lines in `notes`, not in `steps`.
 """
 
 
@@ -170,7 +176,47 @@ def merge_flagged_uncertainties(
     return draft
 
 
-def _invoke_with_structured_retry(agent: Any, initial_prompt: str) -> tuple[Any, DraftRecipe]:
+def _is_retryable_strands_exc(exc: BaseException) -> bool:
+    if isinstance(exc, ProviderError):
+        return exc.retryable
+    name = type(exc).__name__
+    msg = str(exc)
+    return (
+        "Throttl" in name
+        or "Network" in name
+        or "503" in msg
+        or "429" in msg
+        or "UNAVAILABLE" in msg
+    )
+
+
+@retry(
+    stop=stop_after_attempt(4),
+    wait=wait_exponential(multiplier=1, min=2, max=10),
+    retry=retry_if_exception(_is_retryable_strands_exc),
+    reraise=True,
+)
+def _call_agent_with_backoff(agent: Any, prompt: str, service: str) -> Any:
+    try:
+        return agent(prompt)
+    except Exception as exc:
+        if _is_retryable_strands_exc(exc):
+            raise ProviderError(
+                service=service,
+                code=type(exc).__name__,
+                retryable=True,
+                message=str(exc),
+            ) from exc
+        if service == "bedrock":
+            raise map_boto_error("bedrock", exc) from exc
+        raise
+
+
+def _invoke_with_structured_retry(
+    agent: Any,
+    initial_prompt: str,
+    service: str = "bedrock",
+) -> tuple[Any, DraftRecipe]:
     """Call Strands agent and retry with a corrective prompt on malformed structured output.
 
     Why: Models occasionally omit a required field or return malformed JSON on the first pass;
@@ -180,7 +226,7 @@ def _invoke_with_structured_retry(agent: Any, initial_prompt: str) -> tuple[Any,
     last_error: Exception | None = None
     for attempt in range(1, MAX_STRUCTURED_OUTPUT_ATTEMPTS + 1):
         try:
-            result = agent(current_prompt)
+            result = _call_agent_with_backoff(agent, current_prompt, service)
         except (ValidationError, ValueError) as exc:
             last_error = exc
             logger.warning(
@@ -192,8 +238,15 @@ def _invoke_with_structured_retry(agent: Any, initial_prompt: str) -> tuple[Any,
                 "Please return a valid DraftRecipe matching the required schema."
             )
             continue
+        except ProviderError:
+            raise
         except Exception as exc:
-            raise map_boto_error("bedrock", exc) from exc
+            raise ProviderError(
+                service=service,
+                code=type(exc).__name__,
+                retryable=False,
+                message=str(exc),
+            ) from exc
 
         raw_output = getattr(result, "structured_output", None)
         if raw_output is None:
@@ -219,7 +272,7 @@ def _invoke_with_structured_retry(agent: Any, initial_prompt: str) -> tuple[Any,
         )
 
     raise ProviderError(
-        service="bedrock",
+        service=service,
         code="StructuredOutputInvalid",
         retryable=False,
         message=(
@@ -230,7 +283,7 @@ def _invoke_with_structured_retry(agent: Any, initial_prompt: str) -> tuple[Any,
 
 
 class StrandsBedrockAgentProvider:
-    """Recipe synthesis using Strands Agents SDK + Amazon Bedrock."""
+    """Recipe synthesis using Strands Agents SDK (Bedrock or Gemini model)."""
 
     name = "strands"
 
@@ -238,16 +291,31 @@ class StrandsBedrockAgentProvider:
         self.settings = settings
         self._agent_factory = agent_factory
 
-    def _create_agent(self, ctx: AgentContext) -> Any:
-        if self._agent_factory is not None:
-            return self._agent_factory(ctx, build_agent_tools(ctx))
-        model = BedrockModel(
+    def _build_model(self) -> Any:
+        if self.settings.llm_provider == "gemini":
+            key = (
+                self.settings.gemini_api_key.strip() or os.environ.get("GOOGLE_API_KEY", "").strip()
+            )
+            if not key:
+                raise ConfigError(
+                    "GEMINI_API_KEY (or GOOGLE_API_KEY) must be set when LLM_PROVIDER=gemini."
+                )
+            return GeminiModel(
+                client_args={"api_key": key},
+                model_id=self.settings.gemini_model,
+                params={"temperature": 0.1},
+            )
+        return BedrockModel(
             region_name=self.settings.aws_region,
             model_id=self.settings.bedrock_llm_model_id,
             temperature=0.1,
         )
+
+    def _create_agent(self, ctx: AgentContext) -> Any:
+        if self._agent_factory is not None:
+            return self._agent_factory(ctx, build_agent_tools(ctx))
         return Agent(
-            model=model,
+            model=self._build_model(),
             tools=build_agent_tools(ctx),
             system_prompt=SYSTEM_PROMPT,
             structured_output_model=DraftRecipe,
@@ -263,12 +331,18 @@ class StrandsBedrockAgentProvider:
         """Run Strands agent with structured DraftRecipe output, merge uncertainties, and repair."""
         ctx = AgentContext(segments=segments, events=events)
         max_ts = max([*(s.end for s in segments), *(e.timestamp for e in events), 60.0])
+        model_id = (
+            self.settings.gemini_model
+            if self.settings.llm_provider == "gemini"
+            else self.settings.bedrock_llm_model_id
+        )
+        service = "gemini" if self.settings.llm_provider == "gemini" else "bedrock"
 
         with log_stage(
             logger,
             "agent",
             provider=self.name,
-            model_id=self.settings.bedrock_llm_model_id,
+            model_id=model_id,
         ) as meta:
             agent = self._create_agent(ctx)
             prompt = (
@@ -278,7 +352,7 @@ class StrandsBedrockAgentProvider:
                 "inspect the full timeline, call `flag_uncertainty` for every vague quantity, "
                 "and return the structured recipe."
             )
-            result, draft = _invoke_with_structured_retry(agent, prompt)
+            result, draft = _invoke_with_structured_retry(agent, prompt, service=service)
             draft.job_id = job_id
             draft.providers = providers
             merge_flagged_uncertainties(draft, ctx.uncertainties)

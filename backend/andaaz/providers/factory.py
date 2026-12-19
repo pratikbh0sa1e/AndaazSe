@@ -12,6 +12,7 @@ from andaaz.providers.storage_s3 import S3StorageProvider
 from andaaz.providers.stt_aws import AWSTranscribeProvider
 from andaaz.providers.stt_local import LocalWhisperSTTProvider
 from andaaz.providers.vision_aws import AWSBedrockVisionProvider
+from andaaz.providers.vision_gemini import GeminiVisionProvider
 from andaaz.providers.vision_local import LocalVisionProvider
 
 
@@ -33,12 +34,14 @@ def get_vision_provider(settings: Settings) -> VisionProvider:
     """Return the configured VisionProvider implementation."""
     if settings.vision_provider == "aws":
         return AWSBedrockVisionProvider(settings=settings)
+    if settings.vision_provider == "gemini":
+        return GeminiVisionProvider(settings=settings)
     return LocalVisionProvider()
 
 
 def get_agent_provider(settings: Settings) -> AgentProvider:
     """Return the configured AgentProvider implementation."""
-    if settings.agent_provider == "strands" and settings.llm_provider == "bedrock":
+    if settings.agent_provider == "strands" and settings.llm_provider in {"bedrock", "gemini"}:
         return StrandsBedrockAgentProvider(settings=settings)
     if settings.agent_provider == "gemini" or settings.llm_provider == "gemini":
         return GeminiAgentProvider(settings=settings)

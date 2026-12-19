@@ -189,3 +189,21 @@ def test_strands_structured_output_retries_on_validation_error() -> None:
     assert "failed validation" in prompts_seen[1]
     assert recipe.name == "Retried Halwa"
     assert recipe.ingredients[0].uncertainties[0].term == "thoda"
+
+
+def test_strands_builds_gemini_model_when_llm_provider_is_gemini() -> None:
+    from strands.models.gemini import GeminiModel
+
+    settings = Settings(
+        stt_provider="local",
+        vision_provider="gemini",
+        llm_provider="gemini",
+        storage_provider="local",
+        agent_provider="strands",
+        gemini_api_key="FAKE-GEMINI-KEY",
+        gemini_model="gemini-3.5-flash-lite",
+    )
+    provider = StrandsBedrockAgentProvider(settings=settings)
+    model = provider._build_model()
+    assert isinstance(model, GeminiModel)
+    assert model.config["model_id"] == "gemini-3.5-flash-lite"

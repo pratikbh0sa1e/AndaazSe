@@ -48,6 +48,7 @@
 | AWS Transcribe STT | `andaaz/providers/stt_aws.py` | Amazon Transcribe (`hi`/`multi`/`auto`) and word-to-segment grouping |
 | Local Whisper STT | `andaaz/providers/stt_local.py` | Cached `faster-whisper` local transcription |
 | Bedrock vision | `andaaz/providers/vision_aws.py` | Concurrent Bedrock `converse` frame analysis with per-frame error isolation |
+| Gemini vision | `andaaz/providers/vision_gemini.py` | Concurrent Gemini REST frame analysis with `tenacity` retries and per-frame isolation |
 | Local vision stub | `andaaz/providers/vision_local.py` | Honest offline stub (`confidence=0.0`, no visual claims) |
 | Local rule agent | `andaaz/providers/agent_local.py` | Deterministic pause grouping, sensory cue extraction, and vague-term preservation |
 | Gemini agent | `andaaz/providers/agent_gemini.py` | Non-AWS Google Gemini REST synthesizer using `x-goog-api-key` header and JSON mode |
@@ -76,9 +77,9 @@ agent   = StrandsBedrockAgentProvider(...) if (cfg.agent_provider == "strands" a
 | Capability | Protocol | Local implementation | AWS implementation | Selecting env var(s) |
 |---|---|---|---|---|
 | `stt` | `STTProvider` | `LocalWhisperSTTProvider` (`local`) | `AWSTranscribeProvider` (`aws`) | `STT_PROVIDER` |
-| `vision` | `VisionProvider` | `LocalVisionProvider` (`local`) | `AWSBedrockVisionProvider` (`aws`) | `VISION_PROVIDER` |
+| `vision` | `VisionProvider` | `LocalVisionProvider` (`local`) / `GeminiVisionProvider` (`gemini`) | `AWSBedrockVisionProvider` (`aws`) | `VISION_PROVIDER` |
 | `storage` | `StorageProvider` | `LocalStorageProvider` (`local`) | `S3StorageProvider` (`s3`) | `STORAGE_PROVIDER` |
-| `agent` | `AgentProvider` | `LocalAgentProvider` (`local`) / `GeminiAgentProvider` (`gemini`) | `StrandsBedrockAgentProvider` (`strands` + `bedrock`) | `AGENT_PROVIDER`, `LLM_PROVIDER` |
+| `agent` | `AgentProvider` | `LocalAgentProvider` (`local`) / `GeminiAgentProvider` (`gemini`) | `StrandsBedrockAgentProvider` (`strands` + `bedrock` or `gemini`) | `AGENT_PROVIDER`, `LLM_PROVIDER` |
 
 ## API routes
 
@@ -129,6 +130,7 @@ All variables defined in `backend/.env.example`:
 | 2026-12-19 | Part 10F: Set `beam_size=5`, tuned `vad_parameters` (`threshold=0.3`, `min_silence_duration_ms=300`, `speech_pad_ms=400`), `word_timestamps=True`, `initial_prompt` off | On `33–41s`, `beam=5` avoided the `beam=1` hallucination loop (`10.09s` vs `54.88s`); tuned VAD kept speed (`61.88s` vs `87.41s`) without dropping speech | `beam_size=1` greedy decode, disabling VAD, or forcing `initial_prompt` by default |
 | 2026-12-19 | Revert local Whisper to `beam_size=1`, default VAD, `word_timestamps=False` (supersedes 10F on `stt_local.py`) | On full `sample60.mp4`, `OLD` covered all 16 clean segments to `60.34s` in `122.5s`; `NEW` (`beam=5`, tuned VAD, `word_timestamps=True`) dropped `21.6–30.4s` and collapsed into gibberish after `30.4s` (`170.6s`) | Keeping `beam=5` + `word_timestamps=True` on CPU `int8` |
 | 2026-12-19 | Add `GeminiAgentProvider` (`httpx` REST + `x-goog-api-key` header) | Enables non-AWS LLM recipe synthesis with zero new SDK deps while keeping AWS gate intact | Adding `google-genai` SDK dependency or passing API key in query string |
+| 2026-12-20 | Support Strands `GeminiModel` + `GeminiVisionProvider` (`AGENT_PROVIDER=strands`, `LLM_PROVIDER=gemini`, `VISION_PROVIDER=gemini`) | Allows full Strands Agents SDK (tools + structured output) + real frame vision without AWS credentials | Requiring AWS Bedrock to demonstrate Strands Agents SDK |
 
 ## Known limitations
 
