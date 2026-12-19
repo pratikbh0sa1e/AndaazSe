@@ -31,15 +31,18 @@ class Settings(BaseSettings):
 
     stt_provider: Literal["aws", "local"] = "aws"
     vision_provider: Literal["aws", "local"] = "aws"
-    llm_provider: Literal["bedrock", "local"] = "bedrock"
+    llm_provider: Literal["bedrock", "gemini", "local"] = "bedrock"
     storage_provider: Literal["s3", "local"] = "s3"
-    agent_provider: Literal["strands", "local"] = "strands"
+    agent_provider: Literal["strands", "gemini", "local"] = "strands"
     allow_fallback: bool = False
 
     aws_region: str = "ap-south-1"
     andaaz_bucket: str = ""
     bedrock_llm_model_id: str = ""
     bedrock_vision_model_id: str = ""
+
+    gemini_api_key: str = Field(default="", repr=False)
+    gemini_model: str = "gemini-2.5-flash"
 
     transcribe_mode: Literal["hi", "multi", "auto"] = "hi"
     transcribe_language_options: str = "hi-IN,en-IN"

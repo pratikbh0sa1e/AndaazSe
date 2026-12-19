@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from andaaz.agent_strands import StrandsBedrockAgentProvider
 from andaaz.config import Settings
+from andaaz.providers.agent_gemini import GeminiAgentProvider
 from andaaz.providers.agent_local import LocalAgentProvider
 from andaaz.providers.base import AgentProvider, StorageProvider, STTProvider, VisionProvider
 from andaaz.providers.storage_local import LocalStorageProvider
@@ -39,4 +40,6 @@ def get_agent_provider(settings: Settings) -> AgentProvider:
     """Return the configured AgentProvider implementation."""
     if settings.agent_provider == "strands" and settings.llm_provider == "bedrock":
         return StrandsBedrockAgentProvider(settings=settings)
+    if settings.agent_provider == "gemini" or settings.llm_provider == "gemini":
+        return GeminiAgentProvider(settings=settings)
     return LocalAgentProvider()

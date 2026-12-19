@@ -50,6 +50,7 @@
 | Bedrock vision | `andaaz/providers/vision_aws.py` | Concurrent Bedrock `converse` frame analysis with per-frame error isolation |
 | Local vision stub | `andaaz/providers/vision_local.py` | Honest offline stub (`confidence=0.0`, no visual claims) |
 | Local rule agent | `andaaz/providers/agent_local.py` | Deterministic pause grouping, sensory cue extraction, and vague-term preservation |
+| Gemini agent | `andaaz/providers/agent_gemini.py` | Non-AWS Google Gemini REST synthesizer using `x-goog-api-key` header and JSON mode |
 
 ### Where do I look?
 
@@ -77,7 +78,7 @@ agent   = StrandsBedrockAgentProvider(...) if (cfg.agent_provider == "strands" a
 | `stt` | `STTProvider` | `LocalWhisperSTTProvider` (`local`) | `AWSTranscribeProvider` (`aws`) | `STT_PROVIDER` |
 | `vision` | `VisionProvider` | `LocalVisionProvider` (`local`) | `AWSBedrockVisionProvider` (`aws`) | `VISION_PROVIDER` |
 | `storage` | `StorageProvider` | `LocalStorageProvider` (`local`) | `S3StorageProvider` (`s3`) | `STORAGE_PROVIDER` |
-| `agent` | `AgentProvider` | `LocalAgentProvider` (`local`) | `StrandsBedrockAgentProvider` (`strands` + `bedrock`) | `AGENT_PROVIDER`, `LLM_PROVIDER` |
+| `agent` | `AgentProvider` | `LocalAgentProvider` (`local`) / `GeminiAgentProvider` (`gemini`) | `StrandsBedrockAgentProvider` (`strands` + `bedrock`) | `AGENT_PROVIDER`, `LLM_PROVIDER` |
 
 ## API routes
 
@@ -95,6 +96,7 @@ agent   = StrandsBedrockAgentProvider(...) if (cfg.agent_provider == "strands" a
 All variables defined in `backend/.env.example`:
 
 - `STT_PROVIDER`, `VISION_PROVIDER`, `LLM_PROVIDER`, `STORAGE_PROVIDER`, `AGENT_PROVIDER`, `ALLOW_FALLBACK`
+- `GEMINI_API_KEY`, `GEMINI_MODEL`
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `AWS_REGION`, `ANDAAZ_BUCKET`
 - `BEDROCK_LLM_MODEL_ID`, `BEDROCK_VISION_MODEL_ID`
 - `TRANSCRIBE_MODE`, `TRANSCRIBE_LANGUAGE_OPTIONS`
@@ -126,6 +128,7 @@ All variables defined in `backend/.env.example`:
 | 2026-12-18 | Defer Part 9B (SQLite `JobStore`) until after AWS switch | In-memory thread-safe `JobStore` is sufficient for single-process local/demo runs while AWS integration takes priority | Blocking demo/AWS switch on SQLite persistence migration |
 | 2026-12-19 | Part 10F: Set `beam_size=5`, tuned `vad_parameters` (`threshold=0.3`, `min_silence_duration_ms=300`, `speech_pad_ms=400`), `word_timestamps=True`, `initial_prompt` off | On `33–41s`, `beam=5` avoided the `beam=1` hallucination loop (`10.09s` vs `54.88s`); tuned VAD kept speed (`61.88s` vs `87.41s`) without dropping speech | `beam_size=1` greedy decode, disabling VAD, or forcing `initial_prompt` by default |
 | 2026-12-19 | Revert local Whisper to `beam_size=1`, default VAD, `word_timestamps=False` (supersedes 10F on `stt_local.py`) | On full `sample60.mp4`, `OLD` covered all 16 clean segments to `60.34s` in `122.5s`; `NEW` (`beam=5`, tuned VAD, `word_timestamps=True`) dropped `21.6–30.4s` and collapsed into gibberish after `30.4s` (`170.6s`) | Keeping `beam=5` + `word_timestamps=True` on CPU `int8` |
+| 2026-12-19 | Add `GeminiAgentProvider` (`httpx` REST + `x-goog-api-key` header) | Enables non-AWS LLM recipe synthesis with zero new SDK deps while keeping AWS gate intact | Adding `google-genai` SDK dependency or passing API key in query string |
 
 ## Known limitations
 
