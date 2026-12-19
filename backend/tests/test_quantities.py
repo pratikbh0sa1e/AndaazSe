@@ -56,3 +56,18 @@ def test_grounding_drops_ungrounded_quantity_and_warns(caplog) -> None:
     assert checked.qty == "not stated"
     assert checked.quantity_text is None
     assert any(r.message == "quantity_ungrounded_dropped" for r in caplog.records)
+
+
+def test_fuzzy_unit_matching_accepts_near_misses_only() -> None:
+    q_kil = parse_explicit_quantities("एक किल गाजर")
+    assert len(q_kil) == 1
+    assert q_kil[0].text == "एक किल"
+    assert q_kil[0].kind == "exact"
+
+    q_gilas = parse_explicit_quantities("do gilas doodh")
+    assert len(q_gilas) == 1
+    assert q_gilas[0].text == "do gilas"
+    assert q_gilas[0].kind == "exact"
+
+    # Non-unit words must NOT match as quantities.
+    assert parse_explicit_quantities("do bade gajar") == []

@@ -12,12 +12,7 @@ from andaaz.schemas import Segment, Word
 
 logger = get_logger("providers.stt_local")
 
-DEFAULT_BEAM_SIZE = 5
-DEFAULT_VAD_PARAMETERS: dict[str, float | int] = {
-    "threshold": 0.3,
-    "min_silence_duration_ms": 300,
-    "speech_pad_ms": 400,
-}
+DEFAULT_BEAM_SIZE = 1
 
 
 class LocalWhisperSTTProvider:
@@ -66,12 +61,14 @@ class LocalWhisperSTTProvider:
             compute_type=compute_type,
         ) as meta:
             model = self._get_model(model_name, device)
+            # Why: Tested on full sample60.mp4; beam=1 + default VAD covered all 16 segments
+            # through 60.34s in 122.5s, whereas beam=5 + word_timestamps=True drifted into
+            # multilingual gibberish after 21.6s (170.6s).
             raw_segments, info = model.transcribe(
                 str(audio_path),
                 beam_size=DEFAULT_BEAM_SIZE,
                 vad_filter=True,
-                vad_parameters=DEFAULT_VAD_PARAMETERS,
-                word_timestamps=True,
+                word_timestamps=False,
             )
             segments: list[Segment] = []
             for s in raw_segments:

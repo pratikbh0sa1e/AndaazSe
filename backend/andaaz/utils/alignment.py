@@ -1,4 +1,4 @@
-"""Word-level sentence alignment and step-timing validators (Part 10A)."""
+"""Word-level sentence alignment and step-timing validators (Part 10A + Step 1b)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import re
 from andaaz.schemas import RecipeStep, Segment, Word
 
 PAUSE_SPLIT_SECONDS = 0.8
+MAX_SENTENCE_SECONDS = 10.0
 _SENTENCE_END_CHARS = frozenset({"।", "?", "!", "."})
 _TEXT_SPLIT_RE = re.compile(r"(?<=[।?!.])\s+")
 
@@ -24,20 +25,44 @@ def _emit_sentence(sentences: list[Segment], buf: list[Word]) -> None:
         sentences.append(Segment(start=start, end=end, text=text, words=list(buf)))
 
 
-def _split_word_stream(words: list[Word], pause_split_s: float) -> list[Segment]:
-    sentences: list[Segment] = []
+def _split_long_word_buffer(buf: list[Word], max_sentence_s: float) -> list[list[Word]]:
+    """Recursively split a word buffer exceeding max_sentence_s at its largest inter-word gap."""
+    if len(buf) <= 1 or (buf[-1].end - buf[0].start) <= max_sentence_s:
+        return [buf] if buf else []
+    split_idx = max(
+        range(1, len(buf)),
+        key=lambda i: buf[i].start - buf[i - 1].end,
+    )
+    left, right = buf[:split_idx], buf[split_idx:]
+    return _split_long_word_buffer(left, max_sentence_s) + _split_long_word_buffer(
+        right, max_sentence_s
+    )
+
+
+def _split_segment_words(
+    words: list[Word],
+    pause_split_s: float,
+    max_sentence_s: float,
+) -> list[Segment]:
+    raw_groups: list[list[Word]] = []
     buf: list[Word] = []
     for word in words:
         if not word.text.strip():
             continue
         if buf and (word.start - buf[-1].end) > pause_split_s:
-            _emit_sentence(sentences, buf)
+            raw_groups.append(buf)
             buf = []
         buf.append(word)
         if word.text.rstrip().endswith(tuple(_SENTENCE_END_CHARS)):
-            _emit_sentence(sentences, buf)
+            raw_groups.append(buf)
             buf = []
-    _emit_sentence(sentences, buf)
+    if buf:
+        raw_groups.append(buf)
+
+    sentences: list[Segment] = []
+    for group in raw_groups:
+        for chunk in _split_long_word_buffer(group, max_sentence_s):
+            _emit_sentence(sentences, chunk)
     return sentences
 
 
@@ -60,25 +85,30 @@ def _split_segment_without_words(seg: Segment) -> list[Segment]:
 def build_sentences(
     segments: list[Segment],
     pause_split_s: float = PAUSE_SPLIT_SECONDS,
+    max_sentence_s: float = MAX_SENTENCE_SECONDS,
 ) -> list[Segment]:
     """Build sentence Segments whose start/end come from their first/last words.
 
-    Splits on Devanagari danda (।), ?, !, ., and pauses exceeding ``pause_split_s``.
-    Output sentences are ordered, non-decreasing, and non-overlapping.
+    Always ends a sentence at each parent segment boundary, splits on Devanagari danda (।),
+    ?, !, ., and pauses exceeding ``pause_split_s``, and caps length at ``max_sentence_s``
+    by splitting at the largest inter-word gap inside the sentence.
     """
     ordered = sorted(segments, key=lambda s: s.start)
-    all_words = [w for seg in ordered for w in seg.words]
-    if all_words:
-        all_words.sort(key=lambda w: w.start)
-        return _split_word_stream(all_words, pause_split_s=pause_split_s)
-
     sentences: list[Segment] = []
     for seg in ordered:
-        for piece in _split_segment_without_words(seg):
-            if sentences and piece.start < sentences[-1].end:
-                piece.start = sentences[-1].end
-                piece.end = max(piece.start, piece.end)
-            sentences.append(piece)
+        if seg.words:
+            seg_words = sorted(seg.words, key=lambda w: w.start)
+            for sent in _split_segment_words(seg_words, pause_split_s, max_sentence_s):
+                if sentences and sent.start < sentences[-1].end:
+                    sent.start = sentences[-1].end
+                    sent.end = max(sent.start, sent.end)
+                sentences.append(sent)
+        else:
+            for piece in _split_segment_without_words(seg):
+                if sentences and piece.start < sentences[-1].end:
+                    piece.start = sentences[-1].end
+                    piece.end = max(piece.start, piece.end)
+                sentences.append(piece)
     return sentences
 
 

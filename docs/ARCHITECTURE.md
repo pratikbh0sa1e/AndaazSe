@@ -125,6 +125,7 @@ All variables defined in `backend/.env.example`:
 | 2026-12-18 | Reject clip-specific ASR-repair dictionaries | Hardcoding garbled tokens (e.g. `तोरे से`, `लगबबक`) overfits one video and hides STT errors; canonical `qty` + fuzzy match flagged `evidence="transcript may be garbled"` stays honest | Adding per-clip typo entries to `vague.py` / `agent_local.py` |
 | 2026-12-18 | Defer Part 9B (SQLite `JobStore`) until after AWS switch | In-memory thread-safe `JobStore` is sufficient for single-process local/demo runs while AWS integration takes priority | Blocking demo/AWS switch on SQLite persistence migration |
 | 2026-12-19 | Part 10F: Set `beam_size=5`, tuned `vad_parameters` (`threshold=0.3`, `min_silence_duration_ms=300`, `speech_pad_ms=400`), `word_timestamps=True`, `initial_prompt` off | On `33–41s`, `beam=5` avoided the `beam=1` hallucination loop (`10.09s` vs `54.88s`); tuned VAD kept speed (`61.88s` vs `87.41s`) without dropping speech | `beam_size=1` greedy decode, disabling VAD, or forcing `initial_prompt` by default |
+| 2026-12-19 | Revert local Whisper to `beam_size=1`, default VAD, `word_timestamps=False` (supersedes 10F on `stt_local.py`) | On full `sample60.mp4`, `OLD` covered all 16 clean segments to `60.34s` in `122.5s`; `NEW` (`beam=5`, tuned VAD, `word_timestamps=True`) dropped `21.6–30.4s` and collapsed into gibberish after `30.4s` (`170.6s`) | Keeping `beam=5` + `word_timestamps=True` on CPU `int8` |
 
 ## Known limitations
 
