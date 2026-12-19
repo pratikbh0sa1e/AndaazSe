@@ -9,8 +9,8 @@ const STAGES = [
 ] as const;
 
 function resolveStageIndex(stage: string): number {
-  if (stage === "stt" || stage === "queued") return 0;
-  if (stage === "frames" || stage === "vision") return 1;
+  if (stage === "queued" || stage === "frames" || stage === "stt") return 0;
+  if (stage === "vision") return 1;
   if (stage === "agent" || stage === "recipe") return 2;
   if (stage === "done") return 3;
   return 0;
