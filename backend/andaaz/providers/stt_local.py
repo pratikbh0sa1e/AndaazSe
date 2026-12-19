@@ -8,7 +8,7 @@ from typing import Any, ClassVar
 from andaaz.config import Settings
 from andaaz.errors import ProviderError
 from andaaz.logging_conf import get_logger, log_stage
-from andaaz.schemas import Segment
+from andaaz.schemas import Segment, Word
 
 logger = get_logger("providers.stt_local")
 
@@ -73,11 +73,27 @@ class LocalWhisperSTTProvider:
                 vad_parameters=DEFAULT_VAD_PARAMETERS,
                 word_timestamps=True,
             )
-            segments = [
-                Segment(start=float(s.start), end=float(s.end), text=str(s.text).strip())
-                for s in raw_segments
-                if str(s.text).strip()
-            ]
+            segments: list[Segment] = []
+            for s in raw_segments:
+                text = str(s.text).strip()
+                if not text:
+                    continue
+                raw_words = getattr(s, "words", None) or []
+                words = [
+                    Word(
+                        start=max(0.0, float(w.start)),
+                        end=max(float(w.start), float(w.end)),
+                        text=str(w.word).strip(),
+                        confidence=float(w.probability)
+                        if getattr(w, "probability", None) is not None
+                        else None,
+                    )
+                    for w in raw_words
+                    if str(w.word).strip()
+                ]
+                segments.append(
+                    Segment(start=float(s.start), end=float(s.end), text=text, words=words)
+                )
             meta["segments"] = len(segments)
             meta["language"] = getattr(info, "language", None)
             return segments

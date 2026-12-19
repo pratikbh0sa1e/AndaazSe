@@ -19,6 +19,15 @@ _EXACT_METRIC_RE = re.compile(
 )
 
 
+class Word(BaseModel):
+    """A single word-level timestamp from STT."""
+
+    start: float = Field(ge=0.0)
+    end: float = Field(ge=0.0)
+    text: str
+    confidence: float | None = None
+
+
 class Segment(BaseModel):
     """A timestamped speech segment from transcription."""
 
@@ -26,6 +35,7 @@ class Segment(BaseModel):
     end: float = Field(ge=0.0)
     text: str
     speaker: str | None = None
+    words: list[Word] = Field(default_factory=list)
 
 
 class VisualEvent(BaseModel):

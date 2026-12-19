@@ -14,7 +14,7 @@ from andaaz.config import Settings
 from andaaz.errors import ProviderError, map_boto_error
 from andaaz.logging_conf import get_logger, log_stage
 from andaaz.providers.base import StorageProvider
-from andaaz.schemas import Segment
+from andaaz.schemas import Segment, Word
 
 logger = get_logger("providers.stt_aws")
 
@@ -22,12 +22,13 @@ logger = get_logger("providers.stt_aws")
 def _flush_segment(
     segments: list[Segment],
     tokens: list[str],
+    words: list[Word],
     seg_start: float | None,
     seg_end: float,
 ) -> None:
     if tokens and seg_start is not None:
         text = " ".join(tokens).replace(" ,", ",").replace(" .", ".").replace(" ?", "?")
-        segments.append(Segment(start=seg_start, end=seg_end, text=text.strip()))
+        segments.append(Segment(start=seg_start, end=seg_end, text=text.strip(), words=list(words)))
 
 
 def parse_transcribe_items(
@@ -35,10 +36,11 @@ def parse_transcribe_items(
     pause_threshold_s: float = 0.8,
     max_segment_s: float = 15.0,
 ) -> list[Segment]:
-    """Group Amazon Transcribe word-level items into Segments by pauses or max duration."""
+    """Group Amazon Transcribe word-level items into Segments with Word timestamps."""
     items = payload.get("results", {}).get("items", [])
     segments: list[Segment] = []
     tokens: list[str] = []
+    words: list[Word] = []
     seg_start: float | None = None
     seg_end: float = 0.0
 
@@ -51,24 +53,30 @@ def parse_transcribe_items(
         if item.get("type") == "punctuation":
             if tokens:
                 tokens[-1] = f"{tokens[-1]}{content}"
+            if words:
+                words[-1].text = f"{words[-1].text}{content}"
             continue
 
         start_s = float(item.get("start_time", seg_end))
-        end_s = float(item.get("end_time", start_s))
+        end_s = max(start_s, float(item.get("end_time", start_s)))
+        raw_conf = alternatives[0].get("confidence")
+        conf = float(raw_conf) if raw_conf is not None else None
         should_split = seg_start is not None and (
             (start_s - seg_end) > pause_threshold_s or (end_s - seg_start) >= max_segment_s
         )
         if should_split:
-            _flush_segment(segments, tokens, seg_start, seg_end)
+            _flush_segment(segments, tokens, words, seg_start, seg_end)
             tokens = []
+            words = []
             seg_start = None
 
         if seg_start is None:
             seg_start = start_s
         seg_end = end_s
         tokens.append(content)
+        words.append(Word(start=start_s, end=end_s, text=content, confidence=conf))
 
-    _flush_segment(segments, tokens, seg_start, seg_end)
+    _flush_segment(segments, tokens, words, seg_start, seg_end)
     return segments
 
 

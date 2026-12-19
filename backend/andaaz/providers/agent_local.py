@@ -15,6 +15,7 @@ from andaaz.schemas import (
     VisualEvent,
     repair_uncertainties,
 )
+from andaaz.utils.alignment import build_sentences
 from andaaz.utils.vague import find_vague_matches
 
 logger = get_logger("providers.agent_local")
@@ -202,23 +203,21 @@ class LocalAgentProvider:
     ) -> Recipe:
         """Build a validated Recipe from transcript segments using deterministic rules."""
         with log_stage(logger, "agent", provider=self.name) as meta:
-            grouped = group_segments_by_pause(segments)
+            grouped = build_sentences(segments)
             steps: list[RecipeStep] = []
-            step_num = 1
-            for seg in grouped:
-                for action_text in split_actions(seg.text):
-                    steps.append(
-                        RecipeStep(
-                            step_number=step_num,
-                            instruction=action_text,
-                            spoken=action_text,
-                            start=seg.start,
-                            end=seg.end,
-                            cues=extract_sensory_cues(action_text),
-                            uncertainties=_to_uncertainties(action_text),
-                        )
+            for step_num, seg in enumerate(grouped, start=1):
+                action_text = seg.text
+                steps.append(
+                    RecipeStep(
+                        step_number=step_num,
+                        instruction=action_text,
+                        spoken=action_text,
+                        start=seg.start,
+                        end=seg.end,
+                        cues=extract_sensory_cues(action_text),
+                        uncertainties=_to_uncertainties(action_text),
                     )
-                    step_num += 1
+                )
 
             notes = ["Generated with local rule-based agent; vague quantities preserved."]
             if providers.get("vision") == "local":

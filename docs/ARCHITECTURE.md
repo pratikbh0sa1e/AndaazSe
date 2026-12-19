@@ -30,7 +30,8 @@
 | Configuration | `andaaz/config.py` | Typed `Settings`, `.env` loading into `os.environ`, and startup credential check |
 | Error hierarchy | `andaaz/errors.py` | Typed `AndaazError`, `ConfigError`, `InputError`, `NotFoundError`, `ProviderError`, `botocore` mapping |
 | Structured logging | `andaaz/logging_conf.py` | Rotating JSON logs (`ts`, `job_id`, `stage`, `provider`, `duration_ms`), `log_stage`, `configure_logging` |
-| Data contracts | `andaaz/schemas.py` | Pydantic v2 models (`Segment`, `VisualEvent`, `Uncertainty`, `Recipe`) and `repair_uncertainties` |
+| Data contracts | `andaaz/schemas.py` | Pydantic v2 models (`Word`, `Segment`, `VisualEvent`, `Uncertainty`, `Recipe`) and `repair_uncertainties` |
+| Word alignment | `andaaz/utils/alignment.py` | Word-level sentence splitting (`build_sentences`) and step-timing validators |
 | HTML renderer | `andaaz/render.py` | Self-contained `recipe.html` generator with uncertainty badges and providers banner |
 | Strands wrapper | `andaaz/agent_strands.py` | Isolated `strands-agents` + `BedrockModel` integration with transcript/visual/uncertainty tools |
 | Pipeline | `andaaz/pipeline.py` | Table-of-contents orchestrator (`sample_frames`, `transcribe`, `describe_frames`, `build_recipe`, `write_outputs`) |
