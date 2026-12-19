@@ -8,6 +8,7 @@ from typing import Any  # Any: accepts optional injected httpx client for offlin
 
 import httpx
 from pydantic import ValidationError
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from andaaz.config import Settings
 from andaaz.errors import ConfigError, ProviderError
@@ -110,6 +111,10 @@ def _build_user_prompt(segments: list[Segment], events: list[VisualEvent]) -> st
     return "\n".join(lines)
 
 
+def _is_retryable_gemini(exc: BaseException) -> bool:
+    return isinstance(exc, ProviderError) and exc.retryable
+
+
 class GeminiAgentProvider:
     """Synthesize a validated Recipe via Google Gemini REST API."""
 
@@ -119,6 +124,12 @@ class GeminiAgentProvider:
         self.settings = settings
         self._http_client = http_client
 
+    @retry(
+        stop=stop_after_attempt(4),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+        retry=retry_if_exception(_is_retryable_gemini),
+        reraise=True,
+    )
     def _post_generate(self, api_key: str, prompt: str) -> tuple[str, int, int]:
         url = f"{GEMINI_API_BASE}/{self.settings.gemini_model}:generateContent"
         # Send key via HTTP header rather than query param so it never appears in logged URLs.

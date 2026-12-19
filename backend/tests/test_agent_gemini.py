@@ -181,3 +181,47 @@ def test_gemini_retries_when_steps_under_cover_long_transcript() -> None:
     )
     assert calls == 2
     assert len(recipe.steps) == 3
+
+
+def test_gemini_retries_on_http_503(monkeypatch) -> None:
+    calls = 0
+    ok_recipe = json.dumps(
+        {
+            "name": "Recovered Halwa",
+            "ingredients": [],
+            "steps": [{"step_number": 1, "instruction": "Cook.", "spoken": "Pakao."}],
+        }
+    )
+
+    class _FlakyClient:
+        def post(self, url: str, headers: dict[str, str], json: dict[str, object]) -> _FakeResp:
+            nonlocal calls
+            del url, headers, json
+            calls += 1
+            if calls == 1:
+                return _FakeResp(503, {"error": {"message": "overloaded"}})
+            return _FakeResp(
+                200,
+                {
+                    "candidates": [{"content": {"parts": [{"text": ok_recipe}]}}],
+                    "usageMetadata": {"promptTokenCount": 40, "candidatesTokenCount": 30},
+                },
+            )
+
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    settings = Settings(
+        stt_provider="local",
+        vision_provider="local",
+        llm_provider="gemini",
+        storage_provider="local",
+        agent_provider="gemini",
+        gemini_api_key="FAKE-KEY",
+    )
+    recipe = GeminiAgentProvider(settings=settings, http_client=_FlakyClient()).synthesize_recipe(
+        segments=[Segment(start=0.0, end=2.0, text="Pakao.")],
+        events=[],
+        job_id="g503",
+        providers={"agent": "gemini"},
+    )
+    assert calls == 2
+    assert recipe.name == "Recovered Halwa"
