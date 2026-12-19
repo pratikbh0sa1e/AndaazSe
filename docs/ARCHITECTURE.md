@@ -35,6 +35,7 @@
 | Quantity parsing | `andaaz/utils/quantities.py` | Hinglish/Devanagari quantity extraction (no unit conversion) and verbatim grounding guard |
 | HTML renderer | `andaaz/render.py` | Self-contained `recipe.html` generator with uncertainty badges and providers banner |
 | Strands wrapper | `andaaz/agent_strands.py` | Isolated `strands-agents` + `BedrockModel` integration with transcript/visual/uncertainty tools |
+| LLM stage contracts | `andaaz/agent_stages.py` | 3-stage extraction schemas (normalization, segmentation, ingredients) and post-LLM validators |
 | Pipeline | `andaaz/pipeline.py` | Table-of-contents orchestrator (`sample_frames`, `transcribe`, `describe_frames`, `build_recipe`, `write_outputs`) |
 | API server | `andaaz/api/main.py` | FastAPI endpoints, upload validation, error mapping, and optional static UI mount |
 | API job store | `andaaz/api/jobs.py` | Thread-safe in-memory `JobStore` tracking job status, stage, recipe, and error |
