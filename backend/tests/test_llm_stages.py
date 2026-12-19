@@ -58,6 +58,17 @@ def test_stage2_rejects_overlap_and_out_of_bounds() -> None:
     assert any("overlaps" in v for v in violations)
 
 
+def test_stage2_rejects_missing_middle_sentence_indices() -> None:
+    incomplete = SegmentationPlan(
+        ranges=[
+            StepRange(start_idx=0, end_idx=0, kind="intro", instruction="Intro"),
+            StepRange(start_idx=3, end_idx=3, kind="action", instruction="Final"),
+        ]
+    )
+    violations = validate_segmentation(incomplete, num_sentences=4)
+    assert any("Missing sentence indices" in v and "[1, 2]" in v for v in violations)
+
+
 def test_retry_once_recovers_or_raises_provider_error() -> None:
     calls: list[str | None] = []
 

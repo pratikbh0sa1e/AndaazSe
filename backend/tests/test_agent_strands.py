@@ -207,3 +207,132 @@ def test_strands_builds_gemini_model_when_llm_provider_is_gemini() -> None:
     model = provider._build_model()
     assert isinstance(model, GeminiModel)
     assert model.config["model_id"] == "gemini-3.5-flash-lite"
+
+
+def test_strands_three_stage_excludes_intro_and_keeps_all_actions() -> None:
+    from andaaz.agent_stages import (
+        ExtractionPlan,
+        NormalizationPlan,
+        NormalizedSentence,
+        SegmentationPlan,
+        StepRange,
+    )
+
+    segments = [
+        Segment(start=0.0, end=5.0, text="Na toh gajar kaatne ka jhanjhat!"),
+        Segment(start=17.0, end=25.0, text="Ek kilo gajar dho ke chheel lo."),
+        Segment(start=30.0, end=38.0, text="Cooker mein gajar aur do gilas doodh daalo."),
+        Segment(start=50.0, end=60.0, text="Ab andaza se 5 seeti lagao."),
+    ]
+    events = [
+        VisualEvent(timestamp=20.0, description="Peeling red carrots", cues=["peeled carrots"]),
+        VisualEvent(timestamp=34.0, description="Pouring milk", cues=["milk stream"]),
+    ]
+    seg_prompts: list[str] = []
+
+    def fake_stage_factory(schema: type[Any], ctx: AgentContext, tools: list[Any]):
+        def run(prompt: str) -> Any:
+            if schema is NormalizationPlan:
+                return _FakeAgentResult(
+                    structured_output=NormalizationPlan(  # type: ignore[arg-type]
+                        sentences=[
+                            NormalizedSentence(index=i, spoken=s.text, normalized=s.text)
+                            for i, s in enumerate(segments)
+                        ]
+                    ),
+                    metrics=_FakeMetrics(accumulated_usage={"inputTokens": 50, "outputTokens": 20}),
+                )
+            if schema is SegmentationPlan:
+                seg_prompts.append(prompt)
+                if len(seg_prompts) == 1:
+                    # First attempt skips index 2 (middle action) -> should trigger retry!
+                    return _FakeAgentResult(
+                        structured_output=SegmentationPlan(  # type: ignore[arg-type]
+                            ranges=[
+                                StepRange(start_idx=0, end_idx=0, kind="intro", instruction="Hook"),
+                                StepRange(
+                                    start_idx=1,
+                                    end_idx=1,
+                                    kind="action",
+                                    instruction="Peel carrots.",
+                                ),
+                                StepRange(
+                                    start_idx=3,
+                                    end_idx=3,
+                                    kind="action",
+                                    instruction="Cook 5 whistles.",
+                                ),
+                            ]
+                        ),
+                        metrics=_FakeMetrics(
+                            accumulated_usage={"inputTokens": 60, "outputTokens": 25}
+                        ),
+                    )
+                return _FakeAgentResult(
+                    structured_output=SegmentationPlan(  # type: ignore[arg-type]
+                        ranges=[
+                            StepRange(start_idx=0, end_idx=0, kind="intro", instruction="Hook"),
+                            StepRange(
+                                start_idx=1,
+                                end_idx=1,
+                                kind="action",
+                                instruction="Wash and peel 1 kg carrots.",
+                                cues=["peeled carrots"],
+                            ),
+                            StepRange(
+                                start_idx=2,
+                                end_idx=2,
+                                kind="action",
+                                instruction="Add carrots and 2 glasses milk to cooker.",
+                                cues=["milk stream"],
+                            ),
+                            StepRange(
+                                start_idx=3,
+                                end_idx=3,
+                                kind="action",
+                                instruction="Pressure cook for 5 whistles.",
+                            ),
+                        ]
+                    ),
+                    metrics=_FakeMetrics(accumulated_usage={"inputTokens": 65, "outputTokens": 30}),
+                )
+            return _FakeAgentResult(
+                structured_output=ExtractionPlan(  # type: ignore[arg-type]
+                    name="Dadi's Gajar Halwa",
+                    ingredients=[
+                        Ingredient(
+                            item="Carrots",
+                            qty="ek kilo",
+                            quantity_kind="exact",
+                            quantity_text="Ek kilo",
+                            source_span="Ek kilo gajar",
+                        ),
+                    ],
+                    tools=["pressure cooker"],
+                ),
+                metrics=_FakeMetrics(accumulated_usage={"inputTokens": 40, "outputTokens": 20}),
+            )
+
+        return run
+
+    settings = Settings(
+        llm_provider="gemini",
+        gemini_api_key="FAKE-GEMINI-KEY",
+        gemini_model="gemini-3-flash-preview",
+    )
+    recipe = StrandsBedrockAgentProvider(
+        settings=settings,
+        stage_agent_factory=fake_stage_factory,
+    ).synthesize_recipe(
+        segments=segments,
+        events=events,
+        job_id="stage3_01",
+        providers={"stt": "local", "vision": "gemini", "llm": "gemini", "agent": "strands"},
+    )
+    assert len(seg_prompts) == 2
+    assert "Missing sentence indices" in seg_prompts[1]
+    assert recipe.intro == ["Na toh gajar kaatne ka jhanjhat!"]
+    assert len(recipe.steps) == 3
+    assert recipe.steps[0].start == 17.0
+    assert recipe.steps[1].start == 30.0
+    assert recipe.steps[2].uncertainties[0].term == "andaza"

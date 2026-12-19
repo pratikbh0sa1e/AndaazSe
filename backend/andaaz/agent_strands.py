@@ -4,14 +4,31 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import Any, Literal  # Any: wraps untyped Strands tool decorators & test agent factory
+from typing import (  # Any: wraps untyped Strands tool decorators & test agent factory
+    Any,
+    Literal,
+    TypeVar,
+)
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from strands import Agent, tool
 from strands.models import BedrockModel
 from strands.models.gemini import GeminiModel
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
+from andaaz.agent_stages import (
+    STAGE1_NORMALIZATION_PROMPT,
+    STAGE2_SEGMENTATION_PROMPT,
+    STAGE3_EXTRACTION_PROMPT,
+    ExtractionPlan,
+    NormalizationPlan,
+    SegmentationPlan,
+    assemble_recipe_from_stages,
+    run_with_single_retry,
+    validate_and_ground_extraction,
+    validate_normalization,
+    validate_segmentation,
+)
 from andaaz.config import Settings
 from andaaz.errors import ConfigError, ProviderError, map_boto_error
 from andaaz.logging_conf import get_logger, log_stage
@@ -24,6 +41,7 @@ from andaaz.schemas import (
     VisualEvent,
     repair_uncertainties,
 )
+from andaaz.utils.alignment import build_sentences
 from andaaz.utils.vague import find_vague_terms
 
 logger = get_logger("agent_strands")
@@ -212,11 +230,15 @@ def _call_agent_with_backoff(agent: Any, prompt: str, service: str) -> Any:
         raise
 
 
-def _invoke_with_structured_retry(
+TModel = TypeVar("TModel", bound=BaseModel)
+
+
+def _invoke_typed_output(
     agent: Any,
     initial_prompt: str,
+    schema: type[TModel],
     service: str = "bedrock",
-) -> tuple[Any, DraftRecipe]:
+) -> tuple[Any, TModel]:
     """Call Strands agent and retry with a corrective prompt on malformed structured output.
 
     Why: Models occasionally omit a required field or return malformed JSON on the first pass;
@@ -235,7 +257,7 @@ def _invoke_with_structured_retry(
             )
             current_prompt = (
                 f"Your previous structured output failed validation: {exc}. "
-                "Please return a valid DraftRecipe matching the required schema."
+                f"Please return a valid {schema.__name__} matching the required schema."
             )
             continue
         except ProviderError:
@@ -253,12 +275,12 @@ def _invoke_with_structured_retry(
             last_error = ValueError("Agent returned no structured_output.")
         else:
             try:
-                draft = (
+                parsed = (
                     raw_output
-                    if isinstance(raw_output, DraftRecipe)
-                    else DraftRecipe.model_validate(raw_output)
+                    if isinstance(raw_output, schema)
+                    else schema.model_validate(raw_output)
                 )
-                return result, draft
+                return result, parsed
             except (ValidationError, ValueError) as exc:
                 last_error = exc
 
@@ -268,7 +290,7 @@ def _invoke_with_structured_retry(
         )
         current_prompt = (
             f"Your previous structured output failed validation: {last_error}. "
-            "Please return a valid DraftRecipe matching the required schema."
+            f"Please return a valid {schema.__name__} matching the required schema."
         )
 
     raise ProviderError(
@@ -282,14 +304,50 @@ def _invoke_with_structured_retry(
     )
 
 
+def _invoke_with_structured_retry(
+    agent: Any,
+    initial_prompt: str,
+    service: str = "bedrock",
+) -> tuple[Any, DraftRecipe]:
+    """Typed convenience wrapper for single-shot DraftRecipe structured output."""
+    result, draft = _invoke_typed_output(agent, initial_prompt, DraftRecipe, service=service)
+    return result, draft
+
+
+def _accumulate_usage(totals: dict[str, int], result: Any) -> None:
+    usage = getattr(getattr(result, "metrics", None), "accumulated_usage", None) or {}
+    totals["input_tokens"] += int(usage.get("inputTokens", 0))
+    totals["output_tokens"] += int(usage.get("outputTokens", 0))
+
+
+def _format_indexed_sentences(sentences: list[Segment]) -> str:
+    return "\n".join(
+        f"[{idx}] ({seg.start:.1f}s-{seg.end:.1f}s) {seg.text}" for idx, seg in enumerate(sentences)
+    )
+
+
+def _format_normalized_lines(sentences: list[Segment], norm_plan: NormalizationPlan) -> str:
+    norm_by_idx = {item.index: item.normalized for item in norm_plan.sentences}
+    return "\n".join(
+        f"[{idx}] ({seg.start:.1f}s-{seg.end:.1f}s) {norm_by_idx.get(idx, seg.text)}"
+        for idx, seg in enumerate(sentences)
+    )
+
+
 class StrandsBedrockAgentProvider:
     """Recipe synthesis using Strands Agents SDK (Bedrock or Gemini model)."""
 
     name = "strands"
 
-    def __init__(self, settings: Settings, agent_factory: Any | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        agent_factory: Any | None = None,
+        stage_agent_factory: Any | None = None,
+    ) -> None:
         self.settings = settings
         self._agent_factory = agent_factory
+        self._stage_agent_factory = stage_agent_factory
 
     def _build_model(self) -> Any:
         if self.settings.llm_provider == "gemini":
@@ -321,6 +379,105 @@ class StrandsBedrockAgentProvider:
             structured_output_model=DraftRecipe,
         )
 
+    def _create_stage_agent(
+        self,
+        schema: type[BaseModel],
+        system_prompt: str,
+        ctx: AgentContext,
+        tools: list[Any],
+    ) -> Any:
+        if self._stage_agent_factory is not None:
+            return self._stage_agent_factory(schema, ctx, tools)
+        return Agent(
+            model=self._build_model(),
+            tools=tools,
+            system_prompt=system_prompt,
+            structured_output_model=schema,
+        )
+
+    def _run_three_stage(
+        self,
+        ctx: AgentContext,
+        job_id: str,
+        providers: dict[str, str],
+        service: str,
+        totals: dict[str, int],
+    ) -> Recipe:
+        sentences = build_sentences(ctx.segments)
+        _, get_visual, flag_uncertainty = build_agent_tools(ctx)
+        raw_lines = _format_indexed_sentences(sentences)
+
+        def run_norm(err: str | None) -> NormalizationPlan:
+            agent = self._create_stage_agent(
+                NormalizationPlan, STAGE1_NORMALIZATION_PROMPT, ctx, []
+            )
+            prompt = f"Normalize these Hinglish cooking sentences:\n{raw_lines}"
+            if err:
+                prompt += f"\nFix these validation errors: {err}"
+            res, plan = _invoke_typed_output(agent, prompt, NormalizationPlan, service=service)
+            _accumulate_usage(totals, res)
+            return plan
+
+        norm_plan, _ = run_with_single_retry(
+            "normalization",
+            invoke=run_norm,
+            validate=validate_normalization,
+            raise_on_failure=False,
+        )
+        norm_lines = _format_normalized_lines(sentences, norm_plan)
+
+        def run_seg(err: str | None) -> SegmentationPlan:
+            agent = self._create_stage_agent(
+                SegmentationPlan, STAGE2_SEGMENTATION_PROMPT, ctx, [get_visual]
+            )
+            prompt = (
+                f"Classify and group all {len(sentences)} sentences "
+                f"(indices 0..{len(sentences) - 1}). Call `get_visual` to align cooking actions "
+                f"with visual cues.\n{norm_lines}"
+            )
+            if err:
+                prompt += f"\nFix these validation errors: {err}"
+            res, plan = _invoke_typed_output(agent, prompt, SegmentationPlan, service=service)
+            _accumulate_usage(totals, res)
+            return plan
+
+        seg_plan, _ = run_with_single_retry(
+            "segmentation",
+            invoke=run_seg,
+            validate=lambda p: validate_segmentation(p, len(sentences)),
+            raise_on_failure=False,
+        )
+
+        transcript_text = " ".join(s.text for s in sentences)
+        normalized_text = " ".join(n.normalized for n in norm_plan.sentences)
+        grounding_corpus = f"{transcript_text} {normalized_text}".strip()
+        ext_agent = self._create_stage_agent(
+            ExtractionPlan, STAGE3_EXTRACTION_PROMPT, ctx, [get_visual, flag_uncertainty]
+        )
+        ext_prompt = (
+            "Extract dish name, servings, ingredients (verbatim quantities), tools, and notes. "
+            f"Call `flag_uncertainty` for vague terms.\nNormalized:\n{norm_lines}\n"
+            f"Raw:\n{raw_lines}"
+        )
+        res3, ext_plan = _invoke_typed_output(
+            ext_agent, ext_prompt, ExtractionPlan, service=service
+        )
+        _accumulate_usage(totals, res3)
+        ext_plan, _ = validate_and_ground_extraction(ext_plan, grounding_corpus)
+
+        recipe = assemble_recipe_from_stages(
+            sentences=sentences,
+            norm_plan=norm_plan,
+            seg_plan=seg_plan,
+            ext_plan=ext_plan,
+            events=ctx.events,
+            job_id=job_id,
+            providers=providers,
+        )
+        draft = DraftRecipe(**recipe.model_dump())
+        merge_flagged_uncertainties(draft, ctx.uncertainties)
+        return repair_uncertainties(draft)
+
     def synthesize_recipe(
         self,
         segments: list[Segment],
@@ -328,9 +485,8 @@ class StrandsBedrockAgentProvider:
         job_id: str,
         providers: dict[str, str],
     ) -> Recipe:
-        """Run Strands agent with structured DraftRecipe output, merge uncertainties, and repair."""
+        """Run Strands agent (3-stage grounded flow by default) and repair uncertainties."""
         ctx = AgentContext(segments=segments, events=events)
-        max_ts = max([*(s.end for s in segments), *(e.timestamp for e in events), 60.0])
         model_id = (
             self.settings.gemini_model
             if self.settings.llm_provider == "gemini"
@@ -344,23 +500,30 @@ class StrandsBedrockAgentProvider:
             provider=self.name,
             model_id=model_id,
         ) as meta:
-            agent = self._create_agent(ctx)
-            prompt = (
-                f"Synthesize a complete beginner-friendly recipe for job '{job_id}'. "
-                f"The video spans 0.0s to {max_ts:.1f}s with {len(segments)} transcript segments "
-                f"and {len(events)} visual events. Call `get_transcript` and `get_visual` to "
-                "inspect the full timeline, call `flag_uncertainty` for every vague quantity, "
-                "and return the structured recipe."
-            )
-            result, draft = _invoke_with_structured_retry(agent, prompt, service=service)
-            draft.job_id = job_id
-            draft.providers = providers
-            merge_flagged_uncertainties(draft, ctx.uncertainties)
-            recipe = repair_uncertainties(draft)
+            if self._agent_factory is not None:
+                max_ts = max([*(s.end for s in segments), *(e.timestamp for e in events), 60.0])
+                agent = self._create_agent(ctx)
+                prompt = (
+                    f"Synthesize a complete beginner-friendly recipe for job '{job_id}'. "
+                    f"The video spans 0.0s to {max_ts:.1f}s with {len(segments)} transcript "
+                    f"segments and {len(events)} visual events. Call `get_transcript` and "
+                    "inspect the full timeline, call `flag_uncertainty` for every vague quantity, "
+                    "and return the structured recipe."
+                )
+                result, draft = _invoke_with_structured_retry(agent, prompt, service=service)
+                draft.job_id = job_id
+                draft.providers = providers
+                merge_flagged_uncertainties(draft, ctx.uncertainties)
+                recipe = repair_uncertainties(draft)
+                usage = getattr(getattr(result, "metrics", None), "accumulated_usage", None) or {}
+                meta["input_tokens"] = usage.get("inputTokens", 0)
+                meta["output_tokens"] = usage.get("outputTokens", 0)
+            else:
+                totals = {"input_tokens": 0, "output_tokens": 0}
+                recipe = self._run_three_stage(ctx, job_id, providers, service, totals)
+                meta["input_tokens"] = totals["input_tokens"]
+                meta["output_tokens"] = totals["output_tokens"]
 
-            usage = getattr(getattr(result, "metrics", None), "accumulated_usage", None) or {}
             meta["tool_calls"] = ctx.tool_calls
-            meta["input_tokens"] = usage.get("inputTokens", 0)
-            meta["output_tokens"] = usage.get("outputTokens", 0)
             meta["uncertainties"] = recipe.uncertainty_count
             return recipe

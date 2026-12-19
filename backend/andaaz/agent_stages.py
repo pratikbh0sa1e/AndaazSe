@@ -39,9 +39,13 @@ STAGE1_NORMALIZATION_PROMPT = (
     "introduce numbers absent from all hypotheses, and keep the raw text untouched in `spoken`."
 )
 STAGE2_SEGMENTATION_PROMPT = (
-    "Stage 2 (segmentation): Classify each sentence index as intro, action, ingredient_mention, "
-    "or aside. Group action sentences into ordered, non-overlapping index ranges. Do NOT emit "
-    "timestamps; code computes them from word timings."
+    "Stage 2 (segmentation): Classify EVERY sentence index 0..N-1 as intro, action, "
+    "ingredient_mention, or aside. Greeting/hook lines ('Aaj hum banayenge...', 'no grating "
+    "needed') MUST be kind='intro', NEVER kind='action'. Every actual cooking step (washing, "
+    "peeling, adding carrots/milk/beetroot, pressure cooking, etc.) MUST be kind='action' with "
+    "a clear beginner-friendly English `instruction` and sensory `cues` aligned with visual "
+    "events. Group contiguous action sentences into ordered, non-overlapping index ranges. Every "
+    "index 0..N-1 must appear in `ranges` or `dropped_indices`. Do NOT emit timestamps."
 )
 STAGE3_EXTRACTION_PROMPT = (
     "Stage 3 (ingredients & quantities): Extract ingredients with verbatim `quantity_text`, "
@@ -53,41 +57,61 @@ STAGE3_EXTRACTION_PROMPT = (
 class NormalizedSentence(BaseModel):
     """Output of Stage 1 minimal-edit normalization for one sentence index."""
 
-    index: int = Field(ge=0)
-    spoken: str
-    normalized: str
+    index: int = Field(ge=0, description="0-based sentence index matching input.")
+    spoken: str = Field(description="Exact raw ASR text untouched.")
+    normalized: str = Field(description="Minimally cleaned Hinglish text preserving vague terms.")
 
 
 class NormalizationPlan(BaseModel):
     """Stage 1 output covering the transcript sentences."""
 
-    sentences: list[NormalizedSentence] = Field(default_factory=list)
+    sentences: list[NormalizedSentence] = Field(
+        default_factory=list,
+        description="Normalized entries for each sentence index.",
+    )
 
 
 class StepRange(BaseModel):
     """Output of Stage 2 grouping sentence indices into one step (no LLM timestamps)."""
 
-    start_idx: int = Field(ge=0)
-    end_idx: int = Field(ge=0)
-    kind: SentenceKind = "action"
-    instruction: str
-    cues: list[str] = Field(default_factory=list)
+    start_idx: int = Field(ge=0, description="Inclusive start sentence index.")
+    end_idx: int = Field(ge=0, description="Inclusive end sentence index (>= start_idx).")
+    kind: SentenceKind = Field(
+        default="action",
+        description="intro for hooks/greetings, action for cooking steps, aside for closing CTA.",
+    )
+    instruction: str = Field(
+        description="Clear beginner-friendly English cooking instruction for this step."
+    )
+    cues: list[str] = Field(
+        default_factory=list,
+        description="Sensory/visual cues observed for this step.",
+    )
 
 
 class SegmentationPlan(BaseModel):
     """Stage 2 output listing ordered sentence ranges and any explicitly dropped indices."""
 
-    ranges: list[StepRange] = Field(default_factory=list)
-    dropped_indices: list[int] = Field(default_factory=list)
+    ranges: list[StepRange] = Field(
+        default_factory=list,
+        description="Ordered, non-overlapping ranges covering intro and cooking action sentences.",
+    )
+    dropped_indices: list[int] = Field(
+        default_factory=list,
+        description="Indices explicitly excluded as filler/off-topic.",
+    )
 
 
 class ExtractionPlan(BaseModel):
     """Stage 3 output listing ingredients and tools with source spans."""
 
-    name: str = "Dadi's Hinglish Recipe"
-    servings: str | None = None
-    ingredients: list[Ingredient] = Field(default_factory=list)
-    tools: list[str] = Field(default_factory=list)
+    name: str = Field(default="Dadi's Hinglish Recipe", description="Dish title.")
+    servings: str | None = Field(default=None, description="Estimated servings if stated.")
+    ingredients: list[Ingredient] = Field(
+        default_factory=list,
+        description="Ingredients with Dadi's original qty and verbatim source_span.",
+    )
+    tools: list[str] = Field(default_factory=list, description="Utensils/tools mentioned.")
     notes: list[str] = Field(default_factory=list)
 
 
@@ -116,9 +140,14 @@ def validate_normalization(
     return violations
 
 
-def validate_segmentation(plan: SegmentationPlan, num_sentences: int) -> list[str]:
-    """Ensure Stage 2 step ranges are in bounds, ordered, and non-overlapping."""
+def validate_segmentation(
+    plan: SegmentationPlan,
+    num_sentences: int,
+    require_full_coverage: bool = True,
+) -> list[str]:
+    """Ensure Stage 2 step ranges are in bounds, ordered, non-overlapping, and complete."""
     violations: list[str] = []
+    covered: set[int] = set(plan.dropped_indices)
     prev_end = -1
     for idx, rng in enumerate(plan.ranges):
         if rng.start_idx > rng.end_idx:
@@ -132,6 +161,15 @@ def validate_segmentation(plan: SegmentationPlan, num_sentences: int) -> list[st
                 f"Range {idx} ({rng.start_idx}-{rng.end_idx}) overlaps/reorders prev_end={prev_end}"
             )
         prev_end = max(prev_end, rng.end_idx)
+        for s_idx in range(rng.start_idx, min(rng.end_idx + 1, num_sentences)):
+            covered.add(s_idx)
+
+    if require_full_coverage:
+        missing = [i for i in range(num_sentences) if i not in covered]
+        if missing:
+            violations.append(
+                f"Missing sentence indices not in ranges or dropped_indices: {missing}"
+            )
     return violations
 
 
