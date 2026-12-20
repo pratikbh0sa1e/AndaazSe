@@ -11,7 +11,9 @@ from typing import (  # Any: wraps untyped Strands tool decorators & test agent 
     TypeVar,
 )
 
+import boto3
 import openai
+from botocore.config import Config as BotoConfig
 from pydantic import BaseModel, ValidationError
 from strands import Agent, tool
 from strands.models import BedrockModel
@@ -223,6 +225,8 @@ def _is_retryable_strands_exc(exc: BaseException) -> bool:
 def _call_agent_with_backoff(agent: Any, prompt: str, service: str) -> Any:
     try:
         return agent(prompt)
+    except (ValidationError, ValueError):
+        raise
     except Exception as exc:
         if _is_retryable_strands_exc(exc):
             raise ProviderError(
@@ -298,7 +302,16 @@ def _invoke_typed_output(
 
         raw_output = getattr(result, "structured_output", None)
         if raw_output is None:
-            last_error = ValueError("Agent returned no structured_output.")
+            raw_text = str(result or "")
+            start, end = raw_text.find("{"), raw_text.rfind("}")
+            if start != -1 and end > start:
+                try:
+                    parsed = schema.model_validate_json(raw_text[start : end + 1])
+                    return result, parsed
+                except (ValidationError, ValueError) as exc:
+                    last_error = exc
+            else:
+                last_error = ValueError("Agent returned no structured_output.")
         else:
             try:
                 parsed = (
@@ -448,6 +461,54 @@ class _GroqJsonStageAgent:
         )
 
 
+class _BedrockJsonStageAgent:
+    """Direct Bedrock converse() JSON runner for reliable, bounded-timeout 3-stage calls."""
+
+    def __init__(
+        self,
+        region_name: str,
+        model_id: str,
+        schema: type[BaseModel],
+        system_prompt: str,
+        client: Any | None = None,
+    ) -> None:
+        self._client = client or boto3.client(
+            "bedrock-runtime",
+            region_name=region_name,
+            config=BotoConfig(read_timeout=45, connect_timeout=10, retries={"max_attempts": 2}),
+        )
+        self._model_id = model_id
+        self._schema = schema
+        self._system_prompt = (
+            f"{system_prompt}\n"
+            "Return ONLY a valid JSON object matching this JSON Schema:\n"
+            f"{json.dumps(schema.model_json_schema())}"
+        )
+
+    def __call__(self, prompt: str) -> _GroqStageResult:
+        resp = self._client.converse(
+            modelId=self._model_id,
+            system=[{"text": self._system_prompt}],
+            messages=[{"role": "user", "content": [{"text": prompt}]}],
+            inferenceConfig={"temperature": 0.1, "maxTokens": 8192},
+        )
+        blocks = resp.get("output", {}).get("message", {}).get("content", [])
+        raw = "".join(str(b.get("text", "")) for b in blocks if isinstance(b, dict))
+        start, end = raw.find("{"), raw.rfind("}")
+        content = raw[start : end + 1] if start != -1 and end > start else raw
+        parsed = self._schema.model_validate_json(content)
+        usage = resp.get("usage") or {}
+        return _GroqStageResult(
+            structured_output=parsed,
+            metrics=_GroqStageMetrics(
+                accumulated_usage={
+                    "inputTokens": int(usage.get("inputTokens", 0) or 0),
+                    "outputTokens": int(usage.get("outputTokens", 0) or 0),
+                }
+            ),
+        )
+
+
 class StrandsBedrockAgentProvider:
     """Recipe synthesis using Strands Agents SDK (Bedrock or Gemini model)."""
 
@@ -522,6 +583,13 @@ class StrandsBedrockAgentProvider:
             return _GroqJsonStageAgent(
                 api_key=key,
                 model_id=self.settings.groq_model,
+                schema=schema,
+                system_prompt=system_prompt,
+            )
+        if self.settings.llm_provider == "bedrock":
+            return _BedrockJsonStageAgent(
+                region_name=self.settings.aws_region,
+                model_id=self.settings.bedrock_llm_model_id,
                 schema=schema,
                 system_prompt=system_prompt,
             )

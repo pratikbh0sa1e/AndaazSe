@@ -51,9 +51,11 @@ STAGE2_SEGMENTATION_PROMPT = (
     "index 0..N-1 must appear in `ranges` or `dropped_indices`. Do NOT emit timestamps."
 )
 STAGE3_EXTRACTION_PROMPT = (
-    "Stage 3 (ingredients & quantities): Extract ingredients with verbatim `quantity_text`, "
-    "`quantity_kind` (exact|approximate|vague|unspecified), and `source_span`. Never convert units "
-    "and never invent numbers."
+    "Stage 3 (ingredients & quantities): Extract ONLY ingredients and tools explicitly present in "
+    "the provided Sentences or Visual events—NEVER invent or add unmentioned ingredients (like "
+    "onion, tomato, cumin, or paprika). Use verbatim `quantity_text`, `quantity_kind` "
+    "(exact|approximate|vague|unspecified), and `source_span` copied from the sentences. Never "
+    "convert units and never invent numbers."
 )
 
 

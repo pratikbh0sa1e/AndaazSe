@@ -1,0 +1,33 @@
+{
+  "ResponseMetadata": {
+    "RequestId": "0049170c-859d-486f-b90f-84489168e570",
+    "HTTPStatusCode": 200,
+    "HTTPHeaders": {
+      "date": "Sun, 20 Dec 2026 15:11:23 GMT",
+      "content-type": "application/json",
+      "content-length": "572",
+      "connection": "keep-alive",
+      "x-amzn-requestid": "0049170c-859d-486f-b90f-84489168e570"
+    },
+    "RetryAttempts": 0
+  },
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "text": "```json\n{\n  \"description\": \"A close-up shot of a raw chicken breast placed on a cutting board, ready for preparation.\",\n  \"ingredients_seen\": [\"chicken breast\"],\n  \"actions\": [],\n  \"utensils\": [\"cutting board\"],\n  \"portion_cue\": null,\n  \"cues\": [\"raw pale pink color of chicken\", \"smooth texture\", \"clean cutting board surface\"]\n}\n```"
+        }
+      ]
+    }
+  },
+  "stopReason": "end_turn",
+  "usage": {
+    "inputTokens": 378,
+    "outputTokens": 88,
+    "totalTokens": 466
+  },
+  "metrics": {
+    "latencyMs": 1306
+  }
+}
