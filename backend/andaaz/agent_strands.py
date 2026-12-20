@@ -461,6 +461,26 @@ class _GroqJsonStageAgent:
         )
 
 
+_BEDROCK_SCHEMA_HINTS: dict[str, str] = {
+    "NormalizationPlan": (
+        '{"sentences": [{"index": 0, "spoken": "<raw text>", "normalized": "<cleaned text>"}]}'
+    ),
+    "SegmentationPlan": (
+        '{"ranges": [{"start_idx": 0, "end_idx": 0, "kind": "intro", '
+        '"instruction": "<English summary>", "cues": []}, '
+        '{"start_idx": 1, "end_idx": 3, "kind": "action", '
+        '"instruction": "<English cooking step>", "cues": ["<sensory cue>"]}], '
+        '"dropped_indices": []}'
+    ),
+    "ExtractionPlan": (
+        '{"name": "<dish name>", "servings": null, "ingredients": [{"item": "<name>", '
+        '"qty": "<spoken qty or not stated>", "note": null, "quantity_kind": "vague", '
+        '"quantity_text": "<verbatim>", "source_span": "<sentence>"}], '
+        '"tools": ["<tool>"], "notes": ["<tip>"]}'
+    ),
+}
+
+
 class _BedrockJsonStageAgent:
     """Direct Bedrock converse() JSON runner for reliable, bounded-timeout 3-stage calls."""
 
@@ -479,10 +499,11 @@ class _BedrockJsonStageAgent:
         )
         self._model_id = model_id
         self._schema = schema
+        hint = _BEDROCK_SCHEMA_HINTS.get(schema.__name__, "{}")
         self._system_prompt = (
             f"{system_prompt}\n"
-            "Return ONLY a valid JSON object matching this JSON Schema:\n"
-            f"{json.dumps(schema.model_json_schema())}"
+            "Return ONLY a valid JSON object (NOT a JSON Schema, NO $defs, NO markdown) "
+            f"matching this exact shape:\n{hint}"
         )
 
     def __call__(self, prompt: str) -> _GroqStageResult:
