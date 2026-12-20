@@ -275,6 +275,7 @@ def _invoke_typed_output(
                 "tool call validation failed" in lowered
                 or "did not match schema" in lowered
                 or "failed to parse tool call arguments" in lowered
+                or "failed to validate json" in lowered
                 or "tool_use_failed" in lowered
             ):
                 last_error = exc
@@ -404,16 +405,35 @@ class _GroqJsonStageAgent:
         )
 
     def __call__(self, prompt: str) -> _GroqStageResult:
-        resp = self._client.chat.completions.create(
-            model=self._model_id,
-            temperature=0.1,
-            response_format={"type": "json_object"},
-            messages=[
-                {"role": "system", "content": self._system_prompt},
-                {"role": "user", "content": prompt},
-            ],
-        )
-        content = resp.choices[0].message.content or "{}"
+        try:
+            resp = self._client.chat.completions.create(
+                model=self._model_id,
+                temperature=0.1,
+                max_tokens=8192,
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": self._system_prompt},
+                    {"role": "user", "content": prompt},
+                ],
+            )
+            content = resp.choices[0].message.content or "{}"
+        except openai.BadRequestError as exc:
+            if "failed to validate json" not in str(exc).lower():
+                raise
+            # Fallback without strict response_format if Groq rejects a long reasoning generation.
+            resp = self._client.chat.completions.create(
+                model=self._model_id,
+                temperature=0.1,
+                max_tokens=8192,
+                messages=[
+                    {"role": "system", "content": self._system_prompt},
+                    {"role": "user", "content": prompt},
+                ],
+            )
+            raw = resp.choices[0].message.content or "{}"
+            start, end = raw.find("{"), raw.rfind("}")
+            content = raw[start : end + 1] if start != -1 and end > start else raw
+
         parsed = self._schema.model_validate_json(content)
         usage = getattr(resp, "usage", None)
         return _GroqStageResult(
