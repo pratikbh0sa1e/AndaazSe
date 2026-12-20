@@ -202,9 +202,12 @@ def _is_retryable_strands_exc(exc: BaseException) -> bool:
     return (
         "Throttl" in name
         or "Network" in name
+        or "Timeout" in name
         or "503" in msg
         or "429" in msg
         or "UNAVAILABLE" in msg
+        or "RESOURCE_EXHAUSTED" in msg
+        or "timed out" in msg.lower()
     )
 
 
@@ -359,7 +362,7 @@ class StrandsBedrockAgentProvider:
                     "GEMINI_API_KEY (or GOOGLE_API_KEY) must be set when LLM_PROVIDER=gemini."
                 )
             return GeminiModel(
-                client_args={"api_key": key},
+                client_args={"api_key": key, "http_options": {"timeout": 45_000}},
                 model_id=self.settings.gemini_model,
                 params={"temperature": 0.1},
             )

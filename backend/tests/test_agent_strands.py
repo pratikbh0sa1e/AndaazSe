@@ -203,10 +203,14 @@ def test_strands_builds_gemini_model_when_llm_provider_is_gemini() -> None:
         gemini_api_key="FAKE-GEMINI-KEY",
         gemini_model="gemini-3.5-flash-lite",
     )
+    from andaaz.agent_strands import _is_retryable_strands_exc
+
     provider = StrandsBedrockAgentProvider(settings=settings)
     model = provider._build_model()
     assert isinstance(model, GeminiModel)
     assert model.config["model_id"] == "gemini-3.5-flash-lite"
+    assert model.client_args["http_options"]["timeout"] == 45_000
+    assert _is_retryable_strands_exc(TimeoutError("Read timed out")) is True
 
 
 def test_strands_three_stage_excludes_intro_and_keeps_all_actions() -> None:
