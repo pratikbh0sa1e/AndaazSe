@@ -27,6 +27,7 @@ from andaaz.agent_stages import (
     STAGE3_EXTRACTION_PROMPT,
     ExtractionPlan,
     NormalizationPlan,
+    NormalizedSentence,
     SegmentationPlan,
     assemble_recipe_from_stages,
     run_with_single_retry,
@@ -514,7 +515,11 @@ class _BedrockJsonStageAgent:
             inferenceConfig={"temperature": 0.1, "maxTokens": 8192},
         )
         blocks = resp.get("output", {}).get("message", {}).get("content", [])
-        raw = "".join(str(b.get("text", "")) for b in blocks if isinstance(b, dict))
+        raw = "".join(str(b.get("text", "")) for b in blocks if isinstance(b, dict)).strip()
+        if raw.startswith("```"):
+            raw = "\n".join(
+                line for line in raw.splitlines() if not line.strip().startswith("```")
+            ).strip()
         start, end = raw.find("{"), raw.rfind("}")
         content = raw[start : end + 1] if start != -1 and end > start else raw
         parsed = self._schema.model_validate_json(content)
@@ -644,12 +649,24 @@ class StrandsBedrockAgentProvider:
             _accumulate_usage(totals, res)
             return plan
 
-        norm_plan, _ = run_with_single_retry(
-            "normalization",
-            invoke=run_norm,
-            validate=validate_normalization,
-            raise_on_failure=False,
-        )
+        try:
+            norm_plan, _ = run_with_single_retry(
+                "normalization",
+                invoke=run_norm,
+                validate=validate_normalization,
+                raise_on_failure=False,
+            )
+        except ProviderError as exc:
+            logger.warning(
+                "normalization_fallback_identity",
+                extra={"stage": "agent", "extra_data": {"error": str(exc)[:160]}},
+            )
+            norm_plan = NormalizationPlan(
+                sentences=[
+                    NormalizedSentence(index=i, spoken=s.text, normalized=s.text)
+                    for i, s in enumerate(sentences)
+                ]
+            )
         norm_lines = _format_normalized_lines(sentences, norm_plan)
 
         def run_seg(err: str | None) -> SegmentationPlan:
