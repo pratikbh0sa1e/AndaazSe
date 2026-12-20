@@ -268,9 +268,12 @@ def _invoke_typed_output(
             raise
         except Exception as exc:
             msg = str(exc)
+            lowered = msg.lower()
             if (
-                "tool call validation failed" in msg.lower()
-                or "did not match schema" in msg.lower()
+                "tool call validation failed" in lowered
+                or "did not match schema" in lowered
+                or "failed to parse tool call arguments" in lowered
+                or "tool_use_failed" in lowered
             ):
                 last_error = exc
                 logger.warning(
@@ -278,8 +281,9 @@ def _invoke_typed_output(
                     extra={"stage": "agent", "extra_data": {"attempt": attempt, "error": msg}},
                 )
                 current_prompt = (
-                    f"Your previous tool call failed schema validation: {msg}. "
-                    f"Please return a valid {schema.__name__} matching EVERY required field name."
+                    f"Your previous tool call failed schema/JSON validation: {msg}. "
+                    f"Please return a valid {schema.__name__} matching EVERY required field name, "
+                    "and escape any inner double quotes in strings."
                 )
                 continue
             raise ProviderError(

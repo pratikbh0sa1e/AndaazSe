@@ -405,5 +405,5 @@ def test_strands_retries_on_groq_tool_call_schema_validation_error() -> None:
         providers={"stt": "local", "vision": "gemini", "llm": "groq", "agent": "strands"},
     )
     assert len(calls) == 2
-    assert "failed schema validation" in calls[1]
+    assert "failed schema/JSON validation" in calls[1]
     assert recipe.name == "Recovered Groq Recipe"
