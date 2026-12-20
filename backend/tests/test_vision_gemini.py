@@ -78,6 +78,53 @@ def test_gemini_vision_skips_single_failure_and_orders_events(tmp_path: Path) ->
     assert res.output_tokens == 40
 
 
+def test_gemini_vision_batches_multiple_frames_into_single_call(tmp_path: Path) -> None:
+    frames = []
+    for idx in range(5):
+        fp = tmp_path / f"f{idx}.jpg"
+        fp.write_bytes(f"img{idx}".encode())
+        frames.append((float(idx * 8), fp))
+
+    post_calls = 0
+
+    class _BatchClient:
+        def post(self, url: str, headers: dict[str, str], json: dict[str, object]) -> _FakeResp:
+            nonlocal post_calls
+            del url, headers, json
+            post_calls += 1
+            batch_payload = [
+                {
+                    "frame_index": idx,
+                    "description": f"Frame {idx} action",
+                    "ingredients_seen": ["carrots"],
+                    "actions": ["cooking"],
+                    "utensils": ["cooker"],
+                    "portion_cue": None,
+                    "cues": ["steam"],
+                }
+                for idx in range(5)
+            ]
+            return _FakeResp(
+                200,
+                {
+                    "candidates": [
+                        {"content": {"parts": [{"text": __import__("json").dumps(batch_payload)}]}}
+                    ],
+                    "usageMetadata": {"promptTokenCount": 500, "candidatesTokenCount": 120},
+                },
+            )
+
+    settings = Settings(vision_provider="gemini", gemini_api_key="FAKE-KEY")
+    res = GeminiVisionProvider(settings=settings, http_client=_BatchClient()).analyze_frames(
+        frames, job_id="gv_batch"
+    )
+    assert post_calls == 1
+    assert res.n_failed_frames == 0
+    assert len(res.events) == 5
+    assert [e.timestamp for e in res.events] == [0.0, 8.0, 16.0, 24.0, 32.0]
+    assert res.output_tokens == 120
+
+
 def test_gemini_vision_aborts_on_403_and_retries_503(monkeypatch, tmp_path: Path) -> None:
     f1 = tmp_path / "f1.jpg"
     f1.write_bytes(b"img1")

@@ -23,6 +23,7 @@ logger = get_logger("providers.vision_gemini")
 
 _SYSTEMATIC_HTTP_CODES = frozenset({"HTTP_400", "HTTP_401", "HTTP_403", "HTTP_404"})
 _REQUEST_TIMEOUT_S = 60.0
+_BATCH_SIZE = 8
 
 
 def _is_retryable_vision(exc: BaseException) -> bool:
@@ -54,6 +55,48 @@ def _parse_vision_json(raw_text: str, timestamp: float, frame_path: Path) -> Vis
         )
 
 
+def _parse_batch_json(
+    raw_text: str,
+    batch: list[tuple[float, Path]],
+) -> list[VisualEvent] | None:
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        cleaned = "\n".join(line for line in lines if not line.strip().startswith("```")).strip()
+    try:
+        items = json.loads(cleaned)
+    except Exception:
+        return None
+    if not isinstance(items, list):
+        return None
+
+    by_idx: dict[int, dict[str, Any]] = {}
+    for item in items:
+        if isinstance(item, dict) and isinstance(item.get("frame_index"), int):
+            by_idx[int(item["frame_index"])] = item
+
+    events: list[VisualEvent] = []
+    for idx, (ts, path) in enumerate(batch):
+        data = by_idx.get(idx)
+        if data is None and idx < len(items) and isinstance(items[idx], dict):
+            data = items[idx]
+        if data is None:
+            return None
+        events.append(
+            VisualEvent(
+                timestamp=ts,
+                description=str(data.get("description", "")).strip() or "cooking frame",
+                frame_path=str(path),
+                ingredients_seen=[str(x) for x in data.get("ingredients_seen", [])],
+                actions=[str(x) for x in data.get("actions", [])],
+                utensils=[str(x) for x in data.get("utensils", [])],
+                portion_cue=data.get("portion_cue"),
+                cues=[str(x) for x in data.get("cues", [])],
+            )
+        )
+    return events
+
+
 class GeminiVisionProvider:
     """Analyze sampled JPEG frames concurrently using Google Gemini REST vision."""
 
@@ -69,41 +112,9 @@ class GeminiVisionProvider:
         retry=retry_if_exception(_is_retryable_vision),
         reraise=True,
     )
-    def _analyze_bytes(
-        self,
-        api_key: str,
-        image_bytes: bytes,
-        timestamp: float,
-    ) -> tuple[str, int, int]:
+    def _post_gemini(self, api_key: str, payload: dict[str, Any]) -> tuple[str, int, int]:
         url = f"{GEMINI_API_BASE}/{self.settings.gemini_model}:generateContent"
         headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
-        prompt = (
-            f"Analyze this cooking video frame at {timestamp:.1f}s. "
-            "Return ONLY a JSON object with keys: "
-            '"description" (concise visual summary), '
-            '"ingredients_seen" (list of strings), '
-            '"actions" (list of strings), '
-            '"utensils" (array of visible utensils), '
-            '"portion_cue" (e.g. "spoon half full" or null, never infer grams), '
-            '"cues" (list of visual/sensory cues like color, steam, texture, oil shimmer).'
-        )
-        b64_img = base64.b64encode(image_bytes).decode("ascii")
-        payload = {
-            "contents": [
-                {
-                    "role": "user",
-                    "parts": [
-                        {"inlineData": {"mimeType": "image/jpeg", "data": b64_img}},
-                        {"text": prompt},
-                    ],
-                }
-            ],
-            "generationConfig": {
-                "temperature": 0.1,
-                "maxOutputTokens": 400,
-                "responseMimeType": "application/json",
-            },
-        }
         try:
             if self._http_client is not None:
                 resp = self._http_client.post(url, headers=headers, json=payload)
@@ -136,6 +147,91 @@ class GeminiVisionProvider:
             int(usage.get("promptTokenCount", 0)),
             int(usage.get("candidatesTokenCount", 0)),
         )
+
+    def _analyze_bytes(
+        self,
+        api_key: str,
+        image_bytes: bytes,
+        timestamp: float,
+    ) -> tuple[str, int, int]:
+        prompt = (
+            f"Analyze this cooking video frame at {timestamp:.1f}s. "
+            "Return ONLY a JSON object with keys: "
+            '"description" (concise visual summary), '
+            '"ingredients_seen" (list of strings), '
+            '"actions" (list of strings), '
+            '"utensils" (array of visible utensils), '
+            '"portion_cue" (e.g. "spoon half full" or null, never infer grams), '
+            '"cues" (list of visual/sensory cues like color, steam, texture, oil shimmer).'
+        )
+        b64_img = base64.b64encode(image_bytes).decode("ascii")
+        payload = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"inlineData": {"mimeType": "image/jpeg", "data": b64_img}},
+                        {"text": prompt},
+                    ],
+                }
+            ],
+            "generationConfig": {
+                "temperature": 0.1,
+                "maxOutputTokens": 400,
+                "responseMimeType": "application/json",
+            },
+        }
+        return self._post_gemini(api_key, payload)
+
+    def _analyze_batch(
+        self,
+        api_key: str,
+        batch: list[tuple[float, Path]],
+    ) -> tuple[list[VisualEvent], int, int, int]:
+        parts: list[dict[str, Any]] = []
+        for idx, (ts, path) in enumerate(batch):
+            b64_img = base64.b64encode(path.read_bytes()).decode("ascii")
+            parts.append({"text": f"Frame {idx} (timestamp {ts:.1f}s):"})
+            parts.append({"inlineData": {"mimeType": "image/jpeg", "data": b64_img}})
+        parts.append(
+            {
+                "text": (
+                    f"Analyze all {len(batch)} cooking video frames above. "
+                    "Return ONLY a JSON array with one object per frame in order, "
+                    'each having keys: "frame_index" (int 0..N-1), "description", '
+                    '"ingredients_seen" (list), '
+                    '"actions" (list), "utensils" (list), '
+                    '"portion_cue" (e.g. "spoon half full" or null, never infer grams), '
+                    '"cues" (list of visual/sensory cues).'
+                )
+            }
+        )
+        payload = {
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {
+                "temperature": 0.1,
+                "maxOutputTokens": 300 * len(batch),
+                "responseMimeType": "application/json",
+            },
+        }
+        text, in_tok, out_tok = self._post_gemini(api_key, payload)
+        parsed = _parse_batch_json(text, batch)
+        if parsed is not None:
+            return parsed, 0, in_tok, out_tok
+        # Fallback to per-frame analysis if the model returned malformed batch JSON.
+        return self._run_per_frame(api_key, batch)
+
+    def _run_per_frame(
+        self,
+        api_key: str,
+        frames: list[tuple[float, Path]],
+    ) -> tuple[list[VisualEvent], int, int, int]:
+        with ThreadPoolExecutor(max_workers=self.settings.vision_max_workers) as pool:
+            futures = [
+                submit_with_context(pool, self._analyze_one, api_key, ts, path)
+                for ts, path in frames
+            ]
+            return self._collect_futures(frames, futures)
 
     def _analyze_one(
         self,
@@ -195,7 +291,7 @@ class GeminiVisionProvider:
         frames: list[tuple[float, Path]],
         job_id: str,  # noqa: ARG002 - satisfies VisionProvider protocol
     ) -> VisionResult:
-        """Analyze frames in parallel with Gemini Vision and return timestamp-ordered events."""
+        """Analyze frames with Gemini Vision (batched for >2 frames to avoid 429 rate limits)."""
         api_key = _resolve_api_key(self.settings)
         with log_stage(
             logger,
@@ -204,12 +300,18 @@ class GeminiVisionProvider:
             frames=len(frames),
             model_id=self.settings.gemini_model,
         ) as meta:
-            with ThreadPoolExecutor(max_workers=self.settings.vision_max_workers) as pool:
-                futures = [
-                    submit_with_context(pool, self._analyze_one, api_key, ts, path)
-                    for ts, path in frames
-                ]
-                events, n_failed, total_in, total_out = self._collect_futures(frames, futures)
+            if len(frames) <= 2:
+                events, n_failed, total_in, total_out = self._run_per_frame(api_key, frames)
+            else:
+                events, n_failed, total_in, total_out = [], 0, 0, 0
+                for start in range(0, len(frames), _BATCH_SIZE):
+                    batch = frames[start : start + _BATCH_SIZE]
+                    b_ev, b_fail, b_in, b_out = self._analyze_batch(api_key, batch)
+                    events.extend(b_ev)
+                    n_failed += b_fail
+                    total_in += b_in
+                    total_out += b_out
+                events.sort(key=lambda ev: ev.timestamp)
 
             meta["events"] = len(events)
             meta["n_failed_frames"] = n_failed
