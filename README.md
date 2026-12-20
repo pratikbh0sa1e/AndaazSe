@@ -101,6 +101,7 @@ uv run andaaz-evidence <job_id>
 | `LOCAL_AGENT_MODE` | `rules` | Use `ollama` to rewrite local step instructions |
 | `LOCAL_AGENT_MODEL` | `qwen2.5:7b-instruct` | Local Ollama text model tag |
 | `RECIPE_LANGUAGE` | `Hinglish` | `English`, `Hindi` or `Hinglish` for Ollama instructions |
+| `LOCAL_PARALLEL_INFERENCE` | `false` | Run CPU Whisper and local Ollama vision together. Benchmark first. This slowed the sample on Apple M5. |
 | `LOCAL_VISION_MODE` | `stub` | Set to `ollama` for local frame analysis |
 | `LOCAL_VISION_MODEL` | `moondream` | Installed Ollama vision model tag |
 | `CULINARY_PRIORS_ENABLED` | `false` | Allow a low-confidence ghee ratio for carrot halwa |
@@ -136,7 +137,7 @@ The active job survives a same-tab refresh. Job status and finished recipes pers
 
 ### Review and edit
 
-With both the agent and LLM set to `local`, run `ollama pull qwen2.5:7b-instruct` and select an instruction language when uploading. This activates the local editor for that job. Failed checks retain the original wording. Ingredient names, quoted speech and measurements retain their source language.
+With both the agent and LLM set to `local`, run `ollama pull qwen2.5:7b-instruct` and select an instruction language when uploading. This activates the local editor for that job. The editor checks action words, script, ingredients and amounts. Complex or uncertain instructions may keep the original wording. The result can mix languages. Ingredient names, quoted speech and measurements retain their source language.
 
 Click a step time to seek the original media. Playback requires the original browser’s 30-day upload cookie. Older uploads without this cookie cannot be streamed. Keep the server private because recipe URLs are still accessible by job ID. Use **Review & edit** to correct the title, ingredients or instructions. Edits stay in the current browser. **Restore original** discards them. **Copy**, **JSON**, cook mode and **Print / Save PDF** use the displayed recipe. Select Save as PDF in the print dialog. **Original HTML** opens the server version.
 

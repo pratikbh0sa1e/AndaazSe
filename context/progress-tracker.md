@@ -1,6 +1,6 @@
 # Andaaz Se — Progress Tracker
 
-> Updated 2026-12-20 on `dev` through `bd37c3d`. See the [progress summary](../docs/progress-tracker.md) and [local measurements](../docs/LOCAL_BENCHMARKS.md).
+> Updated 2026-12-20 on `dev` with local inference and language checks. See the [progress summary](../docs/progress-tracker.md) and [local measurements](../docs/LOCAL_BENCHMARKS.md).
 > Source of truth for architecture: [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md)
 
 ## 1. Project Snapshot
@@ -9,7 +9,7 @@
 
 ### Current status
 
-**Completed** — The full local upload, review and export workflow ran successfully. All 93 backend and 20 frontend tests, lint, type checks and the production build passed.
+**Completed** — The full local upload, review and export workflow ran successfully. All 114 backend and 20 frontend tests, lint, type checks and the production build passed.
 
 **Remaining** — Bring total processing time from 98.9 seconds to 60 seconds or less, improve noisy Hindi rewrites, measure portion quality, verify GitHub Actions and live cloud providers, and record the demo. See sections 6 and 7.
 
@@ -20,7 +20,7 @@
 | Prerequisites | Done | `uv`, `python3`, `node`, `npm`, `ffmpeg` available |
 | Backend env | Done | Local defaults. Gemini tested with synthetic input. Live AWS credentials unavailable. |
 | Backend deps | Done | `uv sync --extra dev --extra local` (CPython 3.11.15, 88 packages installed) |
-| Backend checks | Passing | Ruff, mypy and 93 pytest tests passed |
+| Backend checks | Passing | Ruff, mypy and 114 pytest tests passed |
 | Frontend deps | Done | `npm install` (346 packages installed) |
 | Frontend checks | Passing | ESLint, type checking and 20 Vitest tests passed |
 | Frontend build | Passing | Vite production bundle built to `frontend/dist/` |
@@ -52,7 +52,7 @@
 - **API (`andaaz/api/`):** `main.py` (FastAPI routes, upload validation, error mapping, static `frontend/dist` mount), `jobs.py` (SQLite-backed `JobStore`).
 - **Providers (`andaaz/providers/`):** `base.py`, `factory.py`, `storage_local.py`, `storage_s3.py`, `stt_local.py`, `stt_aws.py`, `vision_local.py`, `vision_gemini.py`, `vision_aws.py`, `agent_local.py`, `agent_gemini.py`, `agent_ollama.py`, `ollama.py`.
 - **Scripts (`backend/scripts/`):** `run_pipeline.py`, `preflight.py` (`--i-want-aws`), `aws_evidence.py`, `eval_pipeline.py`, `benchmark.py`.
-- **Backend tests** cover 93 cases, including local model fallbacks and source access.
+- **Backend tests** cover 114 cases, including local model fallbacks and source access.
 
 ### Frontend (`frontend/src/`)
 - **State machine & API:** `App.tsx` (`landing` → `processing` → `recipe`), `api.ts` (single fetch/XHR boundary with runtime adapters `adaptRecipe`, `adaptJobStatus`, `adaptHealth`, client-side validation `.mp4/.mov/.mkv/.webm/.wav` `<= 200 MB`), `types.ts`, `lib/formatRecipe.ts`, `lib/utils.ts`.
@@ -159,7 +159,9 @@ Common error envelope (`400`, `404`, `502`, `500`): `{"error": {"type", "message
 - [x] Verified a full 179-second upload via FastAPI TestClient, including source seeking and HTML export. Tested Gemini with synthetic input.
 - [x] Added optional Qwen instructions in English, Hindi or Hinglish with validation and fallback. Added visual ingredient suggestions, editable recipes, batch scaling, source timestamps and printing to PDF.
 - [x] Persisted jobs in SQLite and implemented cancellation. Updated README, architecture and API documentation.
-- [ ] Review the eight rejected instructions in the ten-step Qwen replay. Score all three languages on more noisy speech and check for invented details.
+- [x] Reviewed the rejected rewrites and tested five labeled examples in three languages. The ten-step replay accepted 3 English, 5 Hindi and 3 Hinglish edits.
+- [ ] Evaluate translation quality on more noisy recordings and check for invented details.
 - [ ] Add reference transcripts and measure word error rate. The fastest windowed MLX run still repeated words.
-- [ ] Profile the 179-second upload and close the 38.9-second gap to the 60-second goal.
+- [x] Profiled the 179-second upload. Concurrent CPU speech and Ollama vision took 126.4 seconds and preserved transcript and ingredient evidence. Sequential processing remains the default.
+- [ ] Close the 38.9-second gap between the sequential baseline and the 60-second goal.
 - [ ] Verify the workflow on GitHub and run live AWS checks when credentials and a bucket are available.

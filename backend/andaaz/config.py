@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     recipe_language: Literal["English", "Hindi", "Hinglish"] = "Hinglish"
     local_vision_mode: Literal["stub", "ollama"] = "stub"
     local_vision_model: str = "moondream"
+    local_parallel_inference: bool = False
     culinary_priors_enabled: bool = False
     whisper_language: str = "hi"
     whisper_word_timestamps: bool = True

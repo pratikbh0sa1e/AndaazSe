@@ -34,7 +34,12 @@ def test_rewrite_rejects_substitution():
 
 def test_ollama_preserves_evidence_on_failure(monkeypatch):
     provider = get_agent_provider(
-        Settings(agent_provider="local", llm_provider="local", local_agent_mode="ollama")
+        Settings(
+            agent_provider="local",
+            llm_provider="local",
+            local_agent_mode="ollama",
+            recipe_language="English",
+        )
     )
     mock = Mock(side_effect=[{"response": '{"instructions":["Add some ghee."]}'}, TimeoutError()])
     monkeypatch.setattr("andaaz.providers.agent_ollama.request", mock)
@@ -61,3 +66,28 @@ def test_two_frame_suggestion_never_assigns_amounts():
     assert len(r.ingredients) == 2
     assert r.ingredients[0].qty == "thoda sa" and "0.0s" in r.ingredients[0].note
     assert r.ingredients[1].item.startswith("Possible ") and r.ingredients[1].qty == "not stated"
+
+
+@pytest.mark.parametrize("row", json.loads((BACKEND_ROOT / "eval/gold/rewrites.json").read_text()))
+def test_language_specific_rewrites(row):
+    for language in ("English", "Hindi", "Hinglish"):
+        for target in ("English", "Hindi", "Hinglish"):
+            assert _supported(row["speech"], row[target], language) == (target == language)
+
+
+@pytest.mark.parametrize(
+    ("speech", "candidate"),
+    [
+        ("डालें", "Add 2 cloves of garlic."),
+        ("घी मत डालें", "Add ghee."),
+        ("Do not add milk", "Add milk."),
+        ("इसे पीस लें", "Grind it in the mixer."),
+        ("अच्छे से मिला लें", "Mix it in syrup."),
+        ("दूध डालें", "Add two cups of milk."),
+        ("एक किलो गाजर लेकर", "Take एक किलो carrots and add oil."),
+        ("गाजर को छील लें", "Peel carrots with parsley."),
+        ("जब तक दूध सूख न जाए पकाएं", "Cook milk."),
+    ],
+)
+def test_unsupported_edits(speech, candidate):
+    assert not _supported(speech, candidate, "English")

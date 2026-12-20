@@ -27,3 +27,20 @@ The separate full upload used FastAPI TestClient and analyzed all 26 sampled fra
 The timed run kept nine original instructions. After the prompt and validation changes, a separate replay of the same ten steps accepted two rewrites and preserved eight originals. The model sometimes introduced ingredients absent from the speech. Expect mixed-language output when validation rejects a rewrite.
 
 A separate Gemini check used synthetic text. The cooking video stayed local. AWS coverage was limited to tests with simulated responses because live credentials were unavailable.
+
+## Follow-up on local processing
+
+The 179-second clip used the same Small, Moondream and Qwen models in both runs. The timings below come from pipeline logs. The parallel run preceded the latest language prompt changes.
+
+| Mode | Frame sampling | Speech | Vision | Recipe synthesis and review | Total |
+|---|---:|---:|---:|---:|---:|
+| Sequential | 1.65 s | 54.40 s | 33.98 s | about 8.74 s | 98.92 s |
+| Parallel | 1.76 s | 99.54 s | 113.81 s | 10.66 s | 126.43 s |
+
+Speech and vision overlap in the second row. Both runs produced the same transcript, ingredients and step evidence, with 26 frames and 10 steps. These single runs had different background activity and model loading conditions. Sequential processing remains the default. To compare on other hardware, set `LOCAL_PARALLEL_INFERENCE=true` with CPU Whisper and local Ollama vision. The pipeline end log now includes `synthesis_ms` for the whole editing and review stage.
+
+### Language replay
+
+The original editor sometimes accepted English when Hindi or Hinglish was requested. The new checks use the script and action verbs after removing exact measurements for the language check. The editor keeps complex or uncertain source steps unchanged and uses only recognized actions for short instructions without identified ingredients. This can lose detail. Review the source speech before relying on a rewrite.
+
+In a separate replay of the ten original steps, five were eligible for editing. The editor accepted 3 English, 5 Hindi and 3 Hinglish rewrites out of 10 steps per language. The rest kept the local wording. These counts measure validation outcomes, not translation accuracy. The [five labeled examples](../backend/eval/gold/rewrites.json) exercise all three language checks offline.

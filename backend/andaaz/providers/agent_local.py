@@ -266,6 +266,17 @@ def _adjacent_amount(segments: list[Segment], idx: int) -> Segment | None:
     return following
 
 
+def ingredient_vocabulary(labels: list[str]) -> set[str]:
+    """Words for the same ingredients in all supported languages."""
+    return {
+        word
+        for aliases, label in _INGREDIENT_ALIASES
+        if label in labels
+        for alias in aliases
+        for word in alias.split()
+    }
+
+
 def ingredient_labels(text: str) -> list[str]:
     """Match transcript and visual ingredient vocabulary across supported languages."""
     lower = text.lower()

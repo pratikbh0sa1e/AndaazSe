@@ -28,11 +28,14 @@ _stage_listener_var: ContextVar[Callable[[str], None] | None] = ContextVar(
 
 
 @contextmanager
-def stage_listener_context(callback: Callable[[str], None]) -> Iterator[None]:
-    """Bind a callback notified whenever log_stage enters a pipeline stage."""
+def stage_listener_context(
+    callback: Callable[[str], None],
+) -> Iterator[Callable[[str], None] | None]:
+    """Bind a stage callback and expose the previous listener for nested scopes."""
+    previous = _stage_listener_var.get()
     token = _stage_listener_var.set(callback)
     try:
-        yield
+        yield previous
     finally:
         _stage_listener_var.reset(token)
 
