@@ -51,11 +51,12 @@ STAGE2_SEGMENTATION_PROMPT = (
     "index 0..N-1 must appear in `ranges` or `dropped_indices`. Do NOT emit timestamps."
 )
 STAGE3_EXTRACTION_PROMPT = (
-    "Stage 3 (ingredients & quantities): Extract ONLY ingredients and tools explicitly present in "
-    "the provided Sentences or Visual events—NEVER invent or add unmentioned ingredients (like "
-    "onion, tomato, cumin, or paprika). Use verbatim `quantity_text`, `quantity_kind` "
-    "(exact|approximate|vague|unspecified), and `source_span` copied from the sentences. Never "
-    "convert units and never invent numbers."
+    "Stage 3 (ingredients & quantities): This is an Indian/Hinglish cooking video. Extract ONLY "
+    "the dish `name`, `tools`, `notes`, and `ingredients` explicitly present in the provided "
+    "Sentences or Visual events—NEVER invent unrelated Western dishes or ingredients (like beef, "
+    "bacon, broth, paprika, or thyme). Every ingredient's `source_span` MUST be copied verbatim "
+    "from the Sentences. Use verbatim `quantity_text` and `quantity_kind` "
+    "(exact|approximate|vague|unspecified). Never convert units and never invent numbers."
 )
 
 
@@ -186,15 +187,27 @@ def validate_and_ground_extraction(
     plan: ExtractionPlan,
     transcript_text: str,
 ) -> tuple[ExtractionPlan, list[str]]:
-    """Ground every ingredient quantity_text against the transcript and report any drops."""
+    """Ground every ingredient source_span and quantity_text against the transcript."""
     violations: list[str] = []
     grounded_ingredients: list[Ingredient] = []
+    lowered_corpus = transcript_text.lower()
+    ungrounded_items: list[str] = []
     for ing in plan.ingredients:
+        if ing.source_span:
+            span_ok = ing.source_span.lower() in lowered_corpus
+            item_ok = ing.item.lower() in lowered_corpus
+            if not span_ok and not item_ok:
+                ungrounded_items.append(ing.item)
+                continue
         if ing.quantity_text and ing.quantity_text not in transcript_text:
             violations.append(
                 f"Ingredient '{ing.item}' ungrounded quantity_text '{ing.quantity_text}'"
             )
         grounded_ingredients.append(verify_quantity_grounding(ing, transcript_text))
+    if ungrounded_items:
+        violations.append(
+            f"Removed hallucinated ingredients not found in transcript: {ungrounded_items}"
+        )
     return plan.model_copy(update={"ingredients": grounded_ingredients}), violations
 
 

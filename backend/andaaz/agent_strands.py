@@ -711,20 +711,33 @@ class StrandsBedrockAgentProvider:
 
         transcript_text = " ".join(s.text for s in sentences)
         normalized_text = " ".join(n.normalized for n in norm_plan.sentences)
-        grounding_corpus = f"{transcript_text} {normalized_text}".strip()
-        ext_agent = self._create_stage_agent(
-            ExtractionPlan, STAGE3_EXTRACTION_PROMPT, ctx, [get_visual, flag_uncertainty]
+        visual_lines = _format_visual_events(ctx.events)
+        grounding_corpus = f"{transcript_text} {normalized_text} {visual_lines}".strip()
+
+        def run_ext(err: str | None) -> ExtractionPlan:
+            ext_agent = self._create_stage_agent(
+                ExtractionPlan, STAGE3_EXTRACTION_PROMPT, ctx, [get_visual, flag_uncertainty]
+            )
+            ext_prompt = (
+                "Extract dish name, servings, ingredients (verbatim quantities and source_span), "
+                f"tools, and notes.\nVisual events:\n{visual_lines}\n\n"
+                f"Sentences:\n{norm_lines}"
+            )
+            if err:
+                ext_prompt += f"\nFix these validation errors: {err}"
+            res3, raw_ext = _invoke_typed_output(
+                ext_agent, ext_prompt, ExtractionPlan, service=service
+            )
+            _accumulate_usage(totals, res3)
+            return raw_ext
+
+        raw_ext_plan, _ = run_with_single_retry(
+            "extraction",
+            invoke=run_ext,
+            validate=lambda p: validate_and_ground_extraction(p, grounding_corpus)[1],
+            raise_on_failure=False,
         )
-        ext_prompt = (
-            "Extract dish name, servings, ingredients (verbatim quantities), tools, and notes. "
-            f"Visual events:\n{_format_visual_events(ctx.events)}\n\n"
-            f"Sentences:\n{norm_lines}"
-        )
-        res3, ext_plan = _invoke_typed_output(
-            ext_agent, ext_prompt, ExtractionPlan, service=service
-        )
-        _accumulate_usage(totals, res3)
-        ext_plan, _ = validate_and_ground_extraction(ext_plan, grounding_corpus)
+        ext_plan, _ = validate_and_ground_extraction(raw_ext_plan, grounding_corpus)
 
         recipe = assemble_recipe_from_stages(
             sentences=sentences,

@@ -114,6 +114,26 @@ def test_assemble_recipe_keeps_ingredient_mention_cooking_steps() -> None:
     assert recipe.steps[1].instruction == "Add red chili powder, turmeric, and salt."
 
 
+def test_stage3_drops_hallucinated_ingredients_not_in_transcript() -> None:
+    plan = ExtractionPlan(
+        name="Classic Beef Stew",
+        ingredients=[
+            Ingredient(item="beef", qty="1 lb", source_span="1 lb beef"),
+            Ingredient(item="bacon", qty="4 slices", source_span="4 slices bacon"),
+            Ingredient(
+                item="besan",
+                qty="thoda sa",
+                quantity_kind="vague",
+                quantity_text="thoda sa",
+                source_span="thoda sa besan",
+            ),
+        ],
+    )
+    cleaned, violations = validate_and_ground_extraction(plan, "Kadhai mein thoda sa besan bhuno.")
+    assert [ing.item for ing in cleaned.ingredients] == ["besan"]
+    assert any("beef" in v and "bacon" in v for v in violations)
+
+
 def test_retry_once_recovers_or_raises_provider_error() -> None:
     calls: list[str | None] = []
 
