@@ -586,6 +586,22 @@ class StrandsBedrockAgentProvider:
             validate=lambda p: validate_segmentation(p, len(sentences)),
             raise_on_failure=False,
         )
+        if sentences and not any(
+            r.kind in {"action", "ingredient_mention"} for r in seg_plan.ranges
+        ):
+            from andaaz.agent_stages import StepRange
+
+            seg_plan = SegmentationPlan(
+                ranges=[
+                    StepRange(
+                        start_idx=idx,
+                        end_idx=idx,
+                        kind="action",
+                        instruction=sentences[idx].text,
+                    )
+                    for idx in range(len(sentences))
+                ]
+            )
 
         transcript_text = " ".join(s.text for s in sentences)
         normalized_text = " ".join(n.normalized for n in norm_plan.sentences)

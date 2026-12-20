@@ -173,6 +173,10 @@ def validate_segmentation(
             violations.append(
                 f"Missing sentence indices not in ranges or dropped_indices: {missing}"
             )
+    if num_sentences > 0 and not any(
+        r.kind in {"action", "ingredient_mention"} for r in plan.ranges
+    ):
+        violations.append("SegmentationPlan must include at least one action step.")
     return violations
 
 
