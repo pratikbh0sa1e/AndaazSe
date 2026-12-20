@@ -407,3 +407,40 @@ def test_strands_retries_on_groq_tool_call_schema_validation_error() -> None:
     assert len(calls) == 2
     assert "failed schema/JSON validation" in calls[1]
     assert recipe.name == "Recovered Groq Recipe"
+
+
+def test_groq_json_stage_agent_parses_json_mode_response() -> None:
+    from types import SimpleNamespace
+
+    from andaaz.agent_stages import SegmentationPlan
+    from andaaz.agent_strands import _GroqJsonStageAgent
+
+    class _FakeCompletions:
+        def create(self, **kwargs: Any) -> Any:
+            assert kwargs["response_format"] == {"type": "json_object"}
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content=(
+                                '{"ranges": [{"start_idx": 0, "end_idx": 0, "kind": "action", '
+                                '"instruction": "Heat ghee.", "cues": ["shimmer"]}], '
+                                '"dropped_indices": []}'
+                            )
+                        )
+                    )
+                ],
+                usage=SimpleNamespace(prompt_tokens=110, completion_tokens=35),
+            )
+
+    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=_FakeCompletions()))
+    agent = _GroqJsonStageAgent(
+        api_key="FAKE",
+        model_id="openai/gpt-oss-120b",
+        schema=SegmentationPlan,
+        system_prompt="Classify.",
+        client=fake_client,
+    )
+    res = agent("Classify")
+    assert res.structured_output.ranges[0].instruction == "Heat ghee."
+    assert res.metrics.accumulated_usage == {"inputTokens": 110, "outputTokens": 35}

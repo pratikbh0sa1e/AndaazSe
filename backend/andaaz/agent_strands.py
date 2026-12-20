@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from typing import (  # Any: wraps untyped Strands tool decorators & test agent factory
@@ -10,6 +11,7 @@ from typing import (  # Any: wraps untyped Strands tool decorators & test agent 
     TypeVar,
 )
 
+import openai
 from pydantic import BaseModel, ValidationError
 from strands import Agent, tool
 from strands.models import BedrockModel
@@ -357,6 +359,74 @@ def _format_normalized_lines(sentences: list[Segment], norm_plan: NormalizationP
     )
 
 
+def _format_visual_events(events: list[VisualEvent]) -> str:
+    if not events:
+        return "No visual events."
+    return "\n".join(
+        f"[{ev.timestamp:.1f}s] {ev.description} (cues: {', '.join(ev.cues) or 'none'})"
+        for ev in events
+    )
+
+
+@dataclass
+class _GroqStageMetrics:
+    accumulated_usage: dict[str, int]
+
+
+@dataclass
+class _GroqStageResult:
+    structured_output: Any
+    metrics: _GroqStageMetrics
+
+
+class _GroqJsonStageAgent:
+    """Direct JSON-mode runner for Groq to avoid Strands tool-call schema rejections."""
+
+    def __init__(
+        self,
+        api_key: str,
+        model_id: str,
+        schema: type[BaseModel],
+        system_prompt: str,
+        client: Any | None = None,
+    ) -> None:
+        self._client = client or openai.OpenAI(
+            api_key=api_key,
+            base_url="https://api.groq.com/openai/v1",
+            timeout=45.0,
+        )
+        self._model_id = model_id
+        self._schema = schema
+        self._system_prompt = (
+            f"{system_prompt}\n"
+            "Return ONLY a valid JSON object matching this JSON Schema:\n"
+            f"{json.dumps(schema.model_json_schema())}"
+        )
+
+    def __call__(self, prompt: str) -> _GroqStageResult:
+        resp = self._client.chat.completions.create(
+            model=self._model_id,
+            temperature=0.1,
+            response_format={"type": "json_object"},
+            messages=[
+                {"role": "system", "content": self._system_prompt},
+                {"role": "user", "content": prompt},
+            ],
+        )
+        content = resp.choices[0].message.content or "{}"
+        parsed = self._schema.model_validate_json(content)
+        usage = getattr(resp, "usage", None)
+        return _GroqStageResult(
+            structured_output=parsed,
+            metrics=_GroqStageMetrics(
+                accumulated_usage={
+                    "inputTokens": int(getattr(usage, "prompt_tokens", 0) or 0),
+                    "outputTokens": int(getattr(usage, "completion_tokens", 0) or 0),
+                }
+            ),
+        )
+
+
 class StrandsBedrockAgentProvider:
     """Recipe synthesis using Strands Agents SDK (Bedrock or Gemini model)."""
 
@@ -424,6 +494,16 @@ class StrandsBedrockAgentProvider:
     ) -> Any:
         if self._stage_agent_factory is not None:
             return self._stage_agent_factory(schema, ctx, tools)
+        if self.settings.llm_provider == "groq":
+            key = self.settings.groq_api_key.strip() or os.environ.get("GROQ_API_KEY", "").strip()
+            if not key:
+                raise ConfigError("GROQ_API_KEY must be set when LLM_PROVIDER=groq.")
+            return _GroqJsonStageAgent(
+                api_key=key,
+                model_id=self.settings.groq_model,
+                schema=schema,
+                system_prompt=system_prompt,
+            )
         return Agent(
             model=self._build_model(),
             tools=tools,
@@ -466,10 +546,12 @@ class StrandsBedrockAgentProvider:
             agent = self._create_stage_agent(
                 SegmentationPlan, STAGE2_SEGMENTATION_PROMPT, ctx, [get_visual]
             )
+            visual_lines = _format_visual_events(ctx.events)
             prompt = (
                 f"Classify and group all {len(sentences)} sentences "
-                f"(indices 0..{len(sentences) - 1}). Call `get_visual` to align cooking actions "
-                f"with visual cues.\n{norm_lines}"
+                f"(indices 0..{len(sentences) - 1}). Align cooking actions with these visual "
+                f"events (or call `get_visual` if available):\n{visual_lines}\n\n"
+                f"Sentences:\n{norm_lines}"
             )
             if err:
                 prompt += f"\nFix these validation errors: {err}"
@@ -492,8 +574,8 @@ class StrandsBedrockAgentProvider:
         )
         ext_prompt = (
             "Extract dish name, servings, ingredients (verbatim quantities), tools, and notes. "
-            f"Call `flag_uncertainty` for vague terms.\nNormalized:\n{norm_lines}\n"
-            f"Raw:\n{raw_lines}"
+            f"Visual events:\n{_format_visual_events(ctx.events)}\n\n"
+            f"Normalized:\n{norm_lines}\nRaw:\n{raw_lines}"
         )
         res3, ext_plan = _invoke_typed_output(
             ext_agent, ext_prompt, ExtractionPlan, service=service
