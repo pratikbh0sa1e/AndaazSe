@@ -69,6 +69,51 @@ def test_stage2_rejects_missing_middle_sentence_indices() -> None:
     assert any("Missing sentence indices" in v and "[1, 2]" in v for v in violations)
 
 
+def test_assemble_recipe_keeps_ingredient_mention_cooking_steps() -> None:
+    sentences = [
+        Segment(start=0.0, end=3.0, text="Aaj masala bati banayenge."),
+        Segment(start=3.0, end=8.0, text="Kadhai mein sarso ka tel aur jeera daalo."),
+        Segment(start=8.0, end=13.0, text="Lal mirch powder, haldi powder, namak."),
+        Segment(start=13.0, end=18.0, text="Serve hot with ghee."),
+    ]
+    norm_plan = NormalizationPlan(
+        sentences=[
+            NormalizedSentence(index=i, spoken=s.text, normalized=s.text)
+            for i, s in enumerate(sentences)
+        ]
+    )
+    seg_plan = SegmentationPlan(
+        ranges=[
+            StepRange(start_idx=0, end_idx=0, kind="intro", instruction="Intro"),
+            StepRange(
+                start_idx=1,
+                end_idx=1,
+                kind="action",
+                instruction="Heat mustard oil and add cumin seeds.",
+            ),
+            StepRange(
+                start_idx=2,
+                end_idx=2,
+                kind="ingredient_mention",
+                instruction="Add red chili powder, turmeric, and salt.",
+            ),
+            StepRange(start_idx=3, end_idx=3, kind="aside", instruction="Serve hot."),
+        ]
+    )
+    recipe = assemble_recipe_from_stages(
+        sentences=sentences,
+        norm_plan=norm_plan,
+        seg_plan=seg_plan,
+        ext_plan=ExtractionPlan(name="Masala Bati"),
+        events=[],
+        job_id="bati01",
+        providers={"stt": "local", "vision": "gemini", "llm": "groq", "agent": "strands"},
+    )
+    assert len(recipe.steps) == 2
+    assert recipe.steps[0].instruction == "Heat mustard oil and add cumin seeds."
+    assert recipe.steps[1].instruction == "Add red chili powder, turmeric, and salt."
+
+
 def test_retry_once_recovers_or_raises_provider_error() -> None:
     calls: list[str | None] = []
 

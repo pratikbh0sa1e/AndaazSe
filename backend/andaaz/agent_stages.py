@@ -41,13 +41,14 @@ STAGE1_NORMALIZATION_PROMPT = (
 STAGE2_SEGMENTATION_PROMPT = (
     "Stage 2 (segmentation): Classify EVERY sentence index 0..N-1 as intro, action, "
     "ingredient_mention, or aside. Greeting/hook lines ('Aaj hum banayenge...', 'no grating "
-    "needed') MUST be kind='intro', NEVER kind='action'. Every actual cooking step (washing, "
-    "peeling, adding carrots/milk/beetroot, pressure cooking, etc.) MUST be kind='action' with "
-    "a clear beginner-friendly English `instruction` and sensory `cues` aligned with visual "
-    "events. Every item in `ranges` MUST include exact keys: `start_idx` (int), `end_idx` (int), "
-    "`kind`, `instruction`, and `cues`. Group contiguous action sentences into ordered, "
-    "non-overlapping index ranges. Every index 0..N-1 must appear in `ranges` or "
-    "`dropped_indices`. Do NOT emit timestamps."
+    "needed') MUST be kind='intro', NEVER kind='action'. Every sentence where an ingredient is "
+    "added, mixed, heated, tempered, sautéed, stuffed, shaped, baked, or cooked (including "
+    "short phrases naming spices/veggies while adding them to the pan) MUST be kind='action' "
+    "with a clear beginner-friendly English `instruction` and sensory `cues` aligned with visual "
+    "events. Use kind='aside' ONLY for closing serve/subscribe remarks. Every item in `ranges` "
+    "MUST include exact keys: `start_idx` (int), `end_idx` (int), `kind`, `instruction`, and "
+    "`cues`. Group contiguous action sentences into ordered, non-overlapping index ranges. Every "
+    "index 0..N-1 must appear in `ranges` or `dropped_indices`. Do NOT emit timestamps."
 )
 STAGE3_EXTRACTION_PROMPT = (
     "Stage 3 (ingredients & quantities): Extract ingredients with verbatim `quantity_text`, "
@@ -250,7 +251,7 @@ def assemble_recipe_from_stages(
         if rng.kind == "intro":
             intro.append(spoken)
             continue
-        if rng.kind != "action":
+        if rng.kind not in {"action", "ingredient_mention"}:
             continue
 
         start_s = span_sents[0].start
