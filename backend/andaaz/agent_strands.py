@@ -267,11 +267,26 @@ def _invoke_typed_output(
         except ProviderError:
             raise
         except Exception as exc:
+            msg = str(exc)
+            if (
+                "tool call validation failed" in msg.lower()
+                or "did not match schema" in msg.lower()
+            ):
+                last_error = exc
+                logger.warning(
+                    "structured_output_retry",
+                    extra={"stage": "agent", "extra_data": {"attempt": attempt, "error": msg}},
+                )
+                current_prompt = (
+                    f"Your previous tool call failed schema validation: {msg}. "
+                    f"Please return a valid {schema.__name__} matching EVERY required field name."
+                )
+                continue
             raise ProviderError(
                 service=service,
                 code=type(exc).__name__,
                 retryable=False,
-                message=str(exc),
+                message=msg,
             ) from exc
 
         raw_output = getattr(result, "structured_output", None)

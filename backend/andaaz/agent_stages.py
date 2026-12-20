@@ -44,8 +44,10 @@ STAGE2_SEGMENTATION_PROMPT = (
     "needed') MUST be kind='intro', NEVER kind='action'. Every actual cooking step (washing, "
     "peeling, adding carrots/milk/beetroot, pressure cooking, etc.) MUST be kind='action' with "
     "a clear beginner-friendly English `instruction` and sensory `cues` aligned with visual "
-    "events. Group contiguous action sentences into ordered, non-overlapping index ranges. Every "
-    "index 0..N-1 must appear in `ranges` or `dropped_indices`. Do NOT emit timestamps."
+    "events. Every item in `ranges` MUST include exact keys: `start_idx` (int), `end_idx` (int), "
+    "`kind`, `instruction`, and `cues`. Group contiguous action sentences into ordered, "
+    "non-overlapping index ranges. Every index 0..N-1 must appear in `ranges` or "
+    "`dropped_indices`. Do NOT emit timestamps."
 )
 STAGE3_EXTRACTION_PROMPT = (
     "Stage 3 (ingredients & quantities): Extract ingredients with verbatim `quantity_text`, "

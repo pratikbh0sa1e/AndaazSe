@@ -360,3 +360,50 @@ def test_strands_builds_groq_openai_model_when_llm_provider_is_groq() -> None:
     assert model.config["model_id"] == "llama-3.3-70b-versatile"
     assert model.client_args["base_url"] == "https://api.groq.com/openai/v1"
     assert model.client_args["timeout"] == 45.0
+
+
+def test_strands_retries_on_groq_tool_call_schema_validation_error() -> None:
+    calls: list[str] = []
+
+    def fake_agent_factory(ctx: AgentContext, tools: list[Any]):
+        del ctx, tools
+
+        def run(prompt: str) -> _FakeAgentResult:
+            calls.append(prompt)
+            if len(calls) == 1:
+                raise RuntimeError(
+                    "Tool call validation failed: parameters for tool SegmentationPlan "
+                    "did not match schema: missing properties: 'start_idx'"
+                )
+            return _FakeAgentResult(
+                structured_output=DraftRecipe(
+                    name="Recovered Groq Recipe",
+                    steps=[
+                        RecipeStep(
+                            step_number=1,
+                            instruction="Heat ghee.",
+                            spoken="Ghee garam karo.",
+                        )
+                    ],
+                ),
+                metrics=_FakeMetrics(accumulated_usage={"inputTokens": 80, "outputTokens": 30}),
+            )
+
+        return run
+
+    settings = Settings(
+        llm_provider="groq",
+        groq_api_key="FAKE-GROQ-KEY",
+    )
+    recipe = StrandsBedrockAgentProvider(
+        settings=settings,
+        agent_factory=fake_agent_factory,
+    ).synthesize_recipe(
+        segments=[Segment(start=0.0, end=5.0, text="Ghee garam karo.")],
+        events=[],
+        job_id="groq_retry01",
+        providers={"stt": "local", "vision": "gemini", "llm": "groq", "agent": "strands"},
+    )
+    assert len(calls) == 2
+    assert "failed schema validation" in calls[1]
+    assert recipe.name == "Recovered Groq Recipe"
