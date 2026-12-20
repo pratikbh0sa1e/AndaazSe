@@ -42,7 +42,11 @@ def get_vision_provider(settings: Settings) -> VisionProvider:
 
 def get_agent_provider(settings: Settings) -> AgentProvider:
     """Return the configured AgentProvider implementation."""
-    if settings.agent_provider == "strands" and settings.llm_provider in {"bedrock", "gemini"}:
+    if settings.agent_provider == "strands" and settings.llm_provider in {
+        "bedrock",
+        "gemini",
+        "groq",
+    }:
         return StrandsBedrockAgentProvider(settings=settings)
     if settings.agent_provider == "gemini" or settings.llm_provider == "gemini":
         return GeminiAgentProvider(settings=settings)

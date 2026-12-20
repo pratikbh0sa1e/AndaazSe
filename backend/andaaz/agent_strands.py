@@ -14,6 +14,7 @@ from pydantic import BaseModel, ValidationError
 from strands import Agent, tool
 from strands.models import BedrockModel
 from strands.models.gemini import GeminiModel
+from strands.models.openai import OpenAIModel
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from andaaz.agent_stages import (
@@ -366,6 +367,19 @@ class StrandsBedrockAgentProvider:
                 model_id=self.settings.gemini_model,
                 params={"temperature": 0.1},
             )
+        if self.settings.llm_provider == "groq":
+            key = self.settings.groq_api_key.strip() or os.environ.get("GROQ_API_KEY", "").strip()
+            if not key:
+                raise ConfigError("GROQ_API_KEY must be set when LLM_PROVIDER=groq.")
+            return OpenAIModel(
+                client_args={
+                    "api_key": key,
+                    "base_url": "https://api.groq.com/openai/v1",
+                    "timeout": 45.0,
+                },
+                model_id=self.settings.groq_model,
+                params={"temperature": 0.1},
+            )
         return BedrockModel(
             region_name=self.settings.aws_region,
             model_id=self.settings.bedrock_llm_model_id,
@@ -490,12 +504,15 @@ class StrandsBedrockAgentProvider:
     ) -> Recipe:
         """Run Strands agent (3-stage grounded flow by default) and repair uncertainties."""
         ctx = AgentContext(segments=segments, events=events)
-        model_id = (
-            self.settings.gemini_model
-            if self.settings.llm_provider == "gemini"
-            else self.settings.bedrock_llm_model_id
-        )
-        service = "gemini" if self.settings.llm_provider == "gemini" else "bedrock"
+        if self.settings.llm_provider == "gemini":
+            model_id = self.settings.gemini_model
+            service = "gemini"
+        elif self.settings.llm_provider == "groq":
+            model_id = self.settings.groq_model
+            service = "groq"
+        else:
+            model_id = self.settings.bedrock_llm_model_id
+            service = "bedrock"
 
         with log_stage(
             logger,

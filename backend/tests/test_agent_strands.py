@@ -340,3 +340,23 @@ def test_strands_three_stage_excludes_intro_and_keeps_all_actions() -> None:
     assert recipe.steps[0].start == 17.0
     assert recipe.steps[1].start == 30.0
     assert recipe.steps[2].uncertainties[0].term == "andaza"
+
+
+def test_strands_builds_groq_openai_model_when_llm_provider_is_groq() -> None:
+    from strands.models.openai import OpenAIModel
+
+    settings = Settings(
+        stt_provider="local",
+        vision_provider="gemini",
+        llm_provider="groq",
+        storage_provider="local",
+        agent_provider="strands",
+        groq_api_key="FAKE-GROQ-KEY",
+        groq_model="llama-3.3-70b-versatile",
+    )
+    provider = StrandsBedrockAgentProvider(settings=settings)
+    model = provider._build_model()
+    assert isinstance(model, OpenAIModel)
+    assert model.config["model_id"] == "llama-3.3-70b-versatile"
+    assert model.client_args["base_url"] == "https://api.groq.com/openai/v1"
+    assert model.client_args["timeout"] == 45.0

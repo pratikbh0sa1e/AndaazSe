@@ -32,7 +32,7 @@ class Settings(BaseSettings):
 
     stt_provider: Literal["aws", "local"] = "aws"
     vision_provider: Literal["aws", "gemini", "local"] = "aws"
-    llm_provider: Literal["bedrock", "gemini", "local"] = "bedrock"
+    llm_provider: Literal["bedrock", "gemini", "groq", "local"] = "bedrock"
     storage_provider: Literal["s3", "local"] = "s3"
     agent_provider: Literal["strands", "gemini", "local"] = "strands"
     allow_fallback: bool = False
@@ -44,6 +44,9 @@ class Settings(BaseSettings):
 
     gemini_api_key: str = Field(default="", repr=False)
     gemini_model: str = "gemini-3.5-flash-lite"
+
+    groq_api_key: str = Field(default="", repr=False)
+    groq_model: str = "llama-3.3-70b-versatile"
 
     transcribe_mode: Literal["hi", "multi", "auto"] = "hi"
     transcribe_language_options: str = "hi-IN,en-IN"
@@ -92,6 +95,10 @@ class Settings(BaseSettings):
             or self.agent_provider == "gemini"
         )
 
+    def uses_groq(self) -> bool:
+        """Return True if any configured provider requires a Groq API key."""
+        return self.llm_provider == "groq"
+
     @property
     def language_options_list(self) -> list[str]:
         """Parse comma-separated Transcribe language options."""
@@ -129,14 +136,23 @@ def _is_placeholder(value: str) -> bool:
     return not stripped or (stripped.startswith("<") and stripped.endswith(">"))
 
 
-def validate_startup(settings: Settings, sts_client: Any | None = None) -> str | None:
-    """Validate required config and verify credentials for active providers."""
+def _validate_api_keys(settings: Settings) -> None:
     if settings.uses_gemini():
         key = settings.gemini_api_key.strip() or os.environ.get("GOOGLE_API_KEY", "").strip()
         if not key:
             raise ConfigError(
                 "GEMINI_API_KEY (or GOOGLE_API_KEY) must be set when using Gemini providers."
             )
+
+    if settings.uses_groq():
+        groq_key = settings.groq_api_key.strip() or os.environ.get("GROQ_API_KEY", "").strip()
+        if not groq_key:
+            raise ConfigError("GROQ_API_KEY must be set when LLM_PROVIDER=groq.")
+
+
+def validate_startup(settings: Settings, sts_client: Any | None = None) -> str | None:
+    """Validate required config and verify credentials for active providers."""
+    _validate_api_keys(settings)
 
     if not settings.uses_aws():
         return None
