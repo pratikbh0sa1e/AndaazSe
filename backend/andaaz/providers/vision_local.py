@@ -17,12 +17,39 @@ from andaaz.logging_conf import get_logger, log_stage, stage_checkpoint
 from andaaz.providers.agent_local import ingredient_labels
 from andaaz.providers.base import VisionResult
 from andaaz.providers.ollama import request as _request
-from andaaz.schemas import VisualEvent
+from andaaz.schemas import Segment, VisualEvent
+from andaaz.utils.vague import find_vague_terms
 
 logger = get_logger("providers.vision_local")
 PROMPT = """Describe only visible cooking evidence. Return JSON with description (string),
 cues, ingredients_seen, actions, utensils_visible (arrays of strings), portion_cue
 (e.g. "spoon half full", or null). Identify the utensil being poured, never guess grams."""
+
+
+def select_frames(
+    frames: list[tuple[float, Path]], budget: int, speech: list[Segment]
+) -> list[tuple[float, Path]]:
+    """Keep one observation per group of consecutive samples across the timeline."""
+    if not budget or len(frames) <= budget:
+        return frames
+
+    additions = [
+        (s.start, s.end, 2 if find_vague_terms(s.text) else 1)
+        for s in speech
+        if re.search(r"\b(?:pour|add|daal|dalo|milao)|डाल|मिला", s.text, re.I)
+    ]
+    chosen = []
+    for i in range(budget):
+        group = frames[i * len(frames) // budget : (i + 1) * len(frames) // budget]
+        center = (group[0][0] + group[-1][0]) / 2
+
+        def priority(frame: tuple[float, Path], middle: float = center) -> tuple[int, float]:
+            ts = frame[0]
+            score = max((w for start, end, w in additions if start <= ts < end), default=0)
+            return score, -abs(ts - middle)
+
+        chosen.append(max(group, key=priority))
+    return chosen
 
 
 def _caption(raw: str) -> dict[str, Any]:

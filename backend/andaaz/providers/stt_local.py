@@ -12,7 +12,6 @@ from andaaz.schemas import Segment, Word
 
 logger = get_logger("providers.stt_local")
 
-DEFAULT_BEAM_SIZE = 3
 HINDI_CONTEXT = "आज हम भारतीय खाना बनाएंगे। सामग्री की मात्रा किलो, ग्राम, गिलास, कप और चम्मच में बताएं।"
 
 
@@ -60,10 +59,11 @@ class LocalWhisperSTTProvider:
             model=model_name,
             device=device,
             compute_type=compute_type,
+            beam_size=self.settings.whisper_beam_size,
         ) as meta:
             try:
                 return self._decode(audio_path, model_name, device, meta)
-            except (ValueError, RuntimeError, OSError):
+            except (ValueError, RuntimeError, OSError, MemoryError):
                 if device != "mps":
                     raise
                 logger.warning("MPS transcription unavailable, retrying on CPU")
@@ -74,10 +74,26 @@ class LocalWhisperSTTProvider:
         self, audio_path: Path, model_name: str, device: str, meta: dict[str, Any]
     ) -> list[Segment]:
         model = self._get_model(model_name, device)
+        batch_size = 1 if meta.get("fallback_used") else self.settings.whisper_batch_size
+        meta["batch_size"] = batch_size
+        options: dict[str, Any] = {}
+        if batch_size > 1:
+            try:
+                from faster_whisper import BatchedInferencePipeline
+            except ImportError as exc:
+                raise ProviderError(
+                    service="stt_local",
+                    code="BatchDecoderUnavailable",
+                    message="Install the locked local dependencies or set WHISPER_BATCH_SIZE=1.",
+                ) from exc
+
+            # The wrapper tracks timestamps across chunks. Share only the model across jobs.
+            model = BatchedInferencePipeline(model=model)
+            options.update(batch_size=batch_size, without_timestamps=False)
         # Keep beam size small and avoid propagating a bad segment into the next window.
         raw_segments, info = model.transcribe(
             str(audio_path),
-            beam_size=DEFAULT_BEAM_SIZE,
+            beam_size=self.settings.whisper_beam_size,
             vad_filter=True,
             word_timestamps=self.settings.whisper_word_timestamps,
             language=self.settings.whisper_language or None,
@@ -87,6 +103,7 @@ class LocalWhisperSTTProvider:
             repetition_penalty=1.1,
             no_repeat_ngram_size=4,
             initial_prompt=HINDI_CONTEXT if self.settings.whisper_language == "hi" else None,
+            **options,
         )
         segments: list[Segment] = []
         for s in raw_segments:

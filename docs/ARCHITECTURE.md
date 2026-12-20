@@ -47,12 +47,13 @@
 | S3 storage | `andaaz/providers/storage_s3.py` | Private S3 artifact uploads with `tenacity` retries |
 | Local storage | `andaaz/providers/storage_local.py` | Local filesystem artifact storage under `DATA_DIR/storage` |
 | AWS Transcribe STT | `andaaz/providers/stt_aws.py` | Amazon Transcribe (`hi`/`multi`/`auto`) and word-to-segment grouping |
-| Local Whisper STT | `andaaz/providers/stt_local.py` | Cached `faster-whisper` local transcription |
+| Local Whisper STT | `andaaz/providers/stt_local.py` | Cached `faster-whisper` model with optional per-job batch decoding and an unbatched CPU retry on MPS failure |
 | Bedrock vision | `andaaz/providers/vision_aws.py` | Concurrent Bedrock `converse` frame analysis with per-frame error isolation |
 | Gemini vision | `andaaz/providers/vision_gemini.py` | Concurrent Gemini REST frame analysis with `tenacity` retries and per-frame isolation |
-| Local instruction editor | `andaaz/providers/agent_ollama.py` | Rewrites rule-based steps in batches of eight. Preserves source text and timestamps. Rejects mismatched quantities, known ingredients and monitored actions. |
+| Local command translation | `andaaz/providers/commands.py` | Matches entire single-ingredient commands and translates them into English, Hindi or Hinglish while copying measurements verbatim |
+| Local instruction editor | `andaaz/providers/agent_ollama.py` | Applies direct translations first and sends other eligible steps to Ollama in batches of eight. Matches responses by step ID and checks quantities, qualifiers, known ingredients, language and action order. A rejected action-only edit can retain the full quote with a short local cue. |
 | Local inference transport | `andaaz/providers/ollama.py` | Loopback HTTP client shared by text and vision. |
-| Local vision | `andaaz/providers/vision_local.py` | Ollama at 512 px maximum edge with histogram filtering and zero-confidence stub fallback |
+| Local vision | `andaaz/providers/vision_local.py` | Optional frame limit with preference for spoken additions, 512 px maximum edge, histogram filtering and zero-confidence stub fallback |
 | Local rule agent | `andaaz/providers/agent_local.py` | Deterministic pause grouping, sensory cue extraction, and vague-term preservation |
 | Gemini agent | `andaaz/providers/agent_gemini.py` | Non-AWS Google Gemini REST synthesizer using `x-goog-api-key` header and JSON mode |
 
@@ -107,8 +108,8 @@ All variables defined in `backend/.env.example`:
 - `BEDROCK_LLM_MODEL_ID`, `BEDROCK_VISION_MODEL_ID`
 - `TRANSCRIBE_MODE`, `TRANSCRIBE_LANGUAGE_OPTIONS`
 - `LOCAL_AGENT_MODE`, `LOCAL_AGENT_MODEL`, `RECIPE_LANGUAGE`
-- `LOCAL_VISION_MODE`, `LOCAL_VISION_MODEL`, `LOCAL_PARALLEL_INFERENCE`, `CULINARY_PRIORS_ENABLED`
-- `WHISPER_LANGUAGE`, `WHISPER_WORD_TIMESTAMPS`, `WHISPER_MODEL`, `WHISPER_DEVICE`, `DATA_DIR`, `OUT_DIR`
+- `LOCAL_VISION_MODE`, `LOCAL_VISION_MODEL`, `LOCAL_VISION_FRAME_BUDGET`, `LOCAL_PARALLEL_INFERENCE`, `CULINARY_PRIORS_ENABLED`
+- `WHISPER_LANGUAGE`, `WHISPER_WORD_TIMESTAMPS`, `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_BATCH_SIZE`, `WHISPER_BEAM_SIZE`, `DATA_DIR`, `OUT_DIR`
 - `LOG_LEVEL`, `LOG_FILE`, `LOG_MAX_BYTES`, `LOG_BACKUP_COUNT`
 - `VISION_MAX_WORKERS`, `FRAME_INTERVAL_S`, `MAX_FRAMES`, `MAX_UPLOAD_MB`
 

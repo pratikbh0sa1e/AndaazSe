@@ -29,7 +29,7 @@ from andaaz.providers.factory import (
 )
 from andaaz.providers.storage_local import LocalStorageProvider
 from andaaz.providers.stt_local import LocalWhisperSTTProvider
-from andaaz.providers.vision_local import LocalVisionProvider
+from andaaz.providers.vision_local import LocalVisionProvider, select_frames
 from andaaz.render import write_recipe_html
 from andaaz.review import review_recipe
 from andaaz.schemas import Recipe, Segment
@@ -178,8 +178,11 @@ def describe_frames(
     cfg: Settings,
     resolved: _ResolvedProviders,
     job_id: str,
+    speech: list[Segment] | None = None,
 ) -> VisionResult:
     """Report the actual local analysis mode, including failed Ollama attempts."""
+    if isinstance(resolved.vision, LocalVisionProvider) and resolved.vision.model:
+        frames = select_frames(frames, cfg.local_vision_frame_budget, speech or [])
     result = _with_fallback(
         cfg.allow_fallback,
         "vision",
@@ -219,7 +222,8 @@ def _analyze(
         and isinstance(resolved.vision, LocalVisionProvider)
         and resolved.vision.model
     ):
-        return speech(), describe_frames(frames, cfg, resolved, job_id)
+        segments = speech()
+        return segments, describe_frames(frames, cfg, resolved, job_id, segments)
 
     # Keep progress monotonic. Speech owns the stage listener until it finishes.
     speech_done = Event()

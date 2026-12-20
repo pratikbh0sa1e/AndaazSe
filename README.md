@@ -96,6 +96,8 @@ uv run andaaz-evidence <job_id>
 | `TRANSCRIBE_LANGUAGE_OPTIONS` | `hi-IN,en-IN` | Languages for `multi` / `auto` modes |
 | `WHISPER_MODEL` | `small` | Local faster-whisper model |
 | `WHISPER_DEVICE` | `cpu` | `cpu`, `cuda` or experimental `mps` with CPU fallback |
+| `WHISPER_BATCH_SIZE` | `1` | Use the standard decoder at 1, or process 2–32 audio chunks per batch. Higher values require more memory. |
+| `WHISPER_BEAM_SIZE` | `3` | Search width from 1 to 10. Smaller values can change the transcript. |
 | `WHISPER_LANGUAGE` | `hi` | Set to empty for auto-detection |
 | `WHISPER_WORD_TIMESTAMPS` | `true` | Align steps to words and inspect word confidence |
 | `LOCAL_AGENT_MODE` | `rules` | Use `ollama` to rewrite local step instructions |
@@ -104,6 +106,7 @@ uv run andaaz-evidence <job_id>
 | `LOCAL_PARALLEL_INFERENCE` | `false` | Run CPU Whisper and local Ollama vision together. Benchmark first. This slowed the sample on Apple M5. |
 | `LOCAL_VISION_MODE` | `stub` | Set to `ollama` for local frame analysis |
 | `LOCAL_VISION_MODEL` | `moondream` | Installed Ollama vision model tag |
+| `LOCAL_VISION_FRAME_BUDGET` | `0` | Maximum number of sampled images sent to local Ollama. Zero keeps all candidates. |
 | `CULINARY_PRIORS_ENABLED` | `false` | Allow a low-confidence ghee ratio for carrot halwa |
 | `DATA_DIR` | `./data` | Uploaded videos and local storage root |
 | `OUT_DIR` | `./out` | Output `recipe.json`, `recipe.html`, `aws_evidence.md` |
@@ -135,9 +138,25 @@ With Ollama running on `127.0.0.1:11434`, install a vision model such as `ollama
 
 The active job survives a same-tab refresh. Job status and finished recipes persist in `DATA_DIR/jobs.sqlite3`. Keep this directory private. Cancel stops at the next checkpoint and leaves existing files on disk. A server restart cannot resume unfinished inference.
 
+### Optional Apple Silicon settings
+
+For faster processing with the same Small, Moondream and Qwen models, try these backend environment settings and restart the server. Run Ollama locally with the two models installed. See the [measured trade-offs](docs/LOCAL_BENCHMARKS.md).
+
+```dotenv
+WHISPER_DEVICE=mps
+WHISPER_BATCH_SIZE=8
+WHISPER_BEAM_SIZE=2
+LOCAL_VISION_MODE=ollama
+LOCAL_VISION_FRAME_BUDGET=12
+LOCAL_AGENT_MODE=ollama
+LOCAL_PARALLEL_INFERENCE=false
+```
+
+The frame budget applies after extraction. The app chooses one image per group of consecutive samples and favors frames aligned with spoken ingredient additions. Parallel mode has no transcript during selection and prefers the middle image. Short events may be missed. Batched speech recognition can change quantities, words and step boundaries. Check results against the recording. For the original speech and vision settings, use CPU, batch size 1, beam size 3 and frame budget 0.
+
 ### Review and edit
 
-With both the agent and LLM set to `local`, run `ollama pull qwen2.5:7b-instruct` and select an instruction language when uploading. This activates the local editor for that job. The editor checks action words, script, ingredients and amounts. Complex or uncertain instructions may keep the original wording. The result can mix languages. Ingredient names, quoted speech and measurements retain their source language.
+With both the agent and LLM set to `local`, run `ollama pull qwen2.5:7b-instruct` and select an instruction language when uploading. This activates the local editor for that job. It translates recognized short commands without a model call and uses Ollama for other eligible instructions. The editor checks action order, script, known ingredients and amounts. If an action-only rewrite fails validation, a short action cue can appear alongside the complete source wording. Complex or uncertain instructions may keep the original wording. The result can mix languages. Quoted speech and measurements retain their source language.
 
 Click a step time to seek the original media. Playback requires the original browser’s 30-day upload cookie. Older uploads without this cookie cannot be streamed. Keep the server private because recipe URLs are still accessible by job ID. Use **Review & edit** to correct the title, ingredients or instructions. Edits stay in the current browser. **Restore original** discards them. **Copy**, **JSON**, cook mode and **Print / Save PDF** use the displayed recipe. Select Save as PDF in the print dialog. **Original HTML** opens the server version.
 
