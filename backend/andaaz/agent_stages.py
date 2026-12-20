@@ -183,15 +183,21 @@ def validate_segmentation(
     return violations
 
 
+_HALLUCINATED_WESTERN_TERMS = frozenset(
+    {"beef", "pork", "bacon", "ham", "steak", "stew", "lamb", "veal", "turkey", "venison"}
+)
+
+
 def validate_and_ground_extraction(
     plan: ExtractionPlan,
     transcript_text: str,
 ) -> tuple[ExtractionPlan, list[str]]:
-    """Ground every ingredient source_span and quantity_text against the transcript."""
+    """Ground dish name, notes, ingredients, and quantities against the transcript."""
     violations: list[str] = []
     grounded_ingredients: list[Ingredient] = []
     lowered_corpus = transcript_text.lower()
     ungrounded_items: list[str] = []
+
     for ing in plan.ingredients:
         if ing.source_span:
             span_ok = ing.source_span.lower() in lowered_corpus
@@ -204,11 +210,33 @@ def validate_and_ground_extraction(
                 f"Ingredient '{ing.item}' ungrounded quantity_text '{ing.quantity_text}'"
             )
         grounded_ingredients.append(verify_quantity_grounding(ing, transcript_text))
+
     if ungrounded_items:
         violations.append(
             f"Removed hallucinated ingredients not found in transcript: {ungrounded_items}"
         )
-    return plan.model_copy(update={"ingredients": grounded_ingredients}), violations
+
+    safe_name = plan.name
+    for term in _HALLUCINATED_WESTERN_TERMS:
+        if term in safe_name.lower() and term not in lowered_corpus:
+            violations.append(f"Hallucinated dish name '{safe_name}' (ungrounded '{term}').")
+            safe_name = "Dadi's Hinglish Recipe"
+            break
+
+    safe_notes = [
+        note
+        for note in plan.notes
+        if not any(
+            t in note.lower() and t not in lowered_corpus for t in _HALLUCINATED_WESTERN_TERMS
+        )
+    ]
+
+    return (
+        plan.model_copy(
+            update={"name": safe_name, "ingredients": grounded_ingredients, "notes": safe_notes}
+        ),
+        violations,
+    )
 
 
 def run_with_single_retry(
