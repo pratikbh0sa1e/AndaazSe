@@ -6,6 +6,7 @@ import re
 import secrets
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from threading import Semaphore
 from typing import Literal
 
 from fastapi import BackgroundTasks, FastAPI, File, Request, Response, UploadFile
@@ -14,12 +15,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from andaaz.api.jobs import JobCancelled, JobRecord, JobStore
+from andaaz.api.limits import SlidingWindowLimiter, extract_client_ip
 from andaaz.config import REPO_ROOT, Settings, load_settings
-from andaaz.errors import ConfigError, InputError, NotFoundError, ProviderError
+from andaaz.errors import ConfigError, InputError, NotFoundError, ProviderError, RateLimitError
 from andaaz.logging_conf import configure_logging, get_logger, stage_listener_context
 from andaaz.pipeline import process
 from andaaz.render import render_recipe_html
 from andaaz.schemas import Recipe
+from andaaz.utils.audio import get_video_duration_seconds
 from andaaz.utils.correlation import get_job_id, job_context, new_job_id
 
 logger = get_logger("api.main")
@@ -48,9 +51,15 @@ def _default_process(video_path: Path, out_dir: Path, settings: Settings) -> Rec
     return process(video_path=video_path, out_dir=out_dir, settings=settings)
 
 
-def _error_response(status_code: int, exc: Exception) -> JSONResponse:
+def _error_response(
+    status_code: int,
+    exc: Exception,
+    extra_headers: dict[str, str] | None = None,
+) -> JSONResponse:
     job_id = get_job_id()
     headers = {"X-Job-Id": job_id} if job_id else {}
+    if extra_headers:
+        headers.update(extra_headers)
     return JSONResponse(
         status_code=status_code,
         content={
@@ -103,6 +112,15 @@ async def _save_validated_upload(
     finally:
         await file.close()
 
+    if settings.max_video_seconds > 0:
+        duration = get_video_duration_seconds(target)
+        if duration is not None and duration > settings.max_video_seconds:
+            target.unlink(missing_ok=True)
+            raise InputError(
+                f"Video duration ({duration:.0f}s) exceeds maximum allowed "
+                f"{settings.max_video_seconds}s."
+            )
+
     return target
 
 
@@ -112,6 +130,7 @@ def _run_job_in_background(
     settings: Settings,
     store: JobStore,
     process_fn: ProcessCallable,
+    job_semaphore: Semaphore | None = None,
 ) -> None:
     """Execute pipeline under job_context and update JobStore on stages, success, or failure."""
     out_dir = settings.out_dir / job_id
@@ -119,7 +138,11 @@ def _run_job_in_background(
         job_context(job_id),
         stage_listener_context(lambda stage: store.set_stage(job_id, stage)),
     ):
+        acquired = False
         try:
+            if job_semaphore is not None:
+                job_semaphore.acquire()
+                acquired = True
             store.set_running(job_id)
             recipe = process_fn(video_path, out_dir, settings)
             store.set_done(job_id, recipe)
@@ -131,6 +154,9 @@ def _run_job_in_background(
                 extra={"extra_data": {"error": str(exc), "error_type": type(exc).__name__}},
             )
             store.set_failed(job_id, str(exc))
+        finally:
+            if acquired and job_semaphore is not None:
+                job_semaphore.release()
 
 
 def _register_middleware(app: FastAPI) -> None:
@@ -164,12 +190,18 @@ def _register_error_handlers(app: FastAPI) -> None:
     async def handle_config_error(_: Request, exc: ConfigError) -> JSONResponse:
         return _error_response(500, exc)
 
+    @app.exception_handler(RateLimitError)
+    async def handle_rate_limit_error(_: Request, exc: RateLimitError) -> JSONResponse:
+        return _error_response(429, exc, extra_headers={"Retry-After": str(exc.retry_after_s)})
+
 
 def _register_process_routes(
     app: FastAPI,
     cfg: Settings,
     store: JobStore,
     pipeline_runner: ProcessCallable,
+    upload_limiter: SlidingWindowLimiter | None = None,
+    job_semaphore: Semaphore | None = None,
 ) -> None:
     @app.get("/api/health", response_model=HealthResponse)
     def health() -> HealthResponse:
@@ -194,6 +226,8 @@ def _register_process_routes(
         language: Literal["English", "Hindi", "Hinglish"] | None = None,
         file: UploadFile = File(...),  # noqa: B008
     ) -> ProcessResponse:
+        if upload_limiter is not None:
+            upload_limiter.check(extract_client_ip(request))
         job_id = get_job_id() or new_job_id()
         video_path = await _save_validated_upload(file, job_id=job_id, settings=cfg)
         if language and cfg.agent_provider == "local" and cfg.llm_provider == "local":
@@ -214,7 +248,13 @@ def _register_process_routes(
             path=f"/api/jobs/{job_id}/source",
         )
         background_tasks.add_task(
-            _run_job_in_background, job_id, video_path, settings, store, pipeline_runner
+            _run_job_in_background,
+            job_id,
+            video_path,
+            settings,
+            store,
+            pipeline_runner,
+            job_semaphore,
         )
         return ProcessResponse(job_id=job_id)
 
@@ -291,9 +331,13 @@ def create_app(
     app.state.job_store = store
     app.state.settings = cfg
 
+    upload_limiter = (
+        SlidingWindowLimiter(cfg.upload_rate_limit_per_min) if cfg.rate_limit_enabled else None
+    )
+    job_semaphore = Semaphore(cfg.max_concurrent_jobs)
     _register_middleware(app)
     _register_error_handlers(app)
-    _register_process_routes(app, cfg, store, pipeline_runner)
+    _register_process_routes(app, cfg, store, pipeline_runner, upload_limiter, job_semaphore)
     _register_job_routes(app, store)
     _register_source(app, cfg, store)
     _register_recipe_routes(app, cfg, store)

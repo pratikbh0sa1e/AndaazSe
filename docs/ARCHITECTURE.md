@@ -40,6 +40,7 @@
 | Pipeline | `andaaz/pipeline.py` | Table-of-contents orchestrator (`sample_frames`, `transcribe`, `describe_frames`, `build_recipe`, `write_outputs`) |
 | API server | `andaaz/api/main.py` | FastAPI endpoints, upload validation, error mapping, and optional static UI mount |
 | API job store | `andaaz/api/jobs.py` | SQLite-backed `JobStore` tracking job status, stage, recipe, and error |
+| API rate limiter | `andaaz/api/limits.py` | Thread-safe sliding-window per-IP rate limiter for public uploads |
 | React UI | `frontend/src/App.tsx` | React 18 + Vite + TypeScript SPA polling `/api/jobs/{id}` and rendering recipes |
 | CLI entrypoints | `andaaz/cli.py` | Cross-platform `uv run andaaz-*` commands (`check`, `lint`, `test`, `serve`, `pipeline`, `tail-logs`) |
 | Provider protocols | `andaaz/providers/base.py` | `StorageProvider`, `STTProvider`, `VisionProvider`, `AgentProvider` Protocols |
@@ -111,7 +112,7 @@ All variables defined in `backend/.env.example`:
 - `LOCAL_VISION_MODE`, `LOCAL_VISION_MODEL`, `LOCAL_VISION_FRAME_BUDGET`, `LOCAL_PARALLEL_INFERENCE`, `CULINARY_PRIORS_ENABLED`
 - `WHISPER_LANGUAGE`, `WHISPER_WORD_TIMESTAMPS`, `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_BATCH_SIZE`, `WHISPER_BEAM_SIZE`, `DATA_DIR`, `OUT_DIR`
 - `LOG_LEVEL`, `LOG_FILE`, `LOG_MAX_BYTES`, `LOG_BACKUP_COUNT`
-- `VISION_MAX_WORKERS`, `FRAME_INTERVAL_S`, `MAX_FRAMES`, `MAX_UPLOAD_MB`
+- `VISION_MAX_WORKERS`, `FRAME_INTERVAL_S`, `MAX_FRAMES`, `MAX_UPLOAD_MB`, `MAX_VIDEO_SECONDS`, `MAX_CONCURRENT_JOBS`, `RATE_LIMIT_ENABLED`, `UPLOAD_RATE_LIMIT_PER_MIN`
 
 ## Local review and playback
 

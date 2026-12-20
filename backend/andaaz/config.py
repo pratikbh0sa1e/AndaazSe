@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     frame_interval_s: int = 8
     max_frames: int = 40
     max_upload_mb: int = 200
+    max_video_seconds: int = Field(default=0, ge=0, le=3600)
+    max_concurrent_jobs: int = Field(default=2, ge=1, le=16)
+    rate_limit_enabled: bool = False
+    upload_rate_limit_per_min: int = Field(default=5, ge=1, le=1000)
 
     def uses_aws(self) -> bool:
         """Return True if any configured provider requires AWS."""

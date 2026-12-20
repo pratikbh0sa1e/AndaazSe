@@ -37,6 +37,14 @@ class NotFoundError(AndaazError):
     """Raised when a requested job or recipe resource does not exist."""
 
 
+class RateLimitError(AndaazError):
+    """Raised when a caller exceeds the configured request rate limit."""
+
+    def __init__(self, message: str, retry_after_s: int = 60) -> None:
+        self.retry_after_s = max(1, retry_after_s)
+        super().__init__(message)
+
+
 class ProviderError(AndaazError):
     """Raised when an external or local provider fails."""
 

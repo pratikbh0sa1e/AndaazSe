@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -32,6 +33,28 @@ def resolve_ffmpeg() -> str:
             retryable=False,
             message="Neither system ffmpeg nor imageio-ffmpeg is available.",
         ) from exc
+
+
+_DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
+
+
+def get_video_duration_seconds(video_path: Path) -> float | None:
+    """Return media duration in seconds via ffmpeg metadata, or None if unavailable."""
+    try:
+        ffmpeg_exe = resolve_ffmpeg()
+    except ProviderError:
+        return None
+    proc = subprocess.run(
+        [ffmpeg_exe, "-i", str(video_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    match = _DURATION_RE.search(proc.stderr or "")
+    if not match:
+        return None
+    hours, mins, secs = int(match.group(1)), int(match.group(2)), float(match.group(3))
+    return hours * 3600.0 + mins * 60.0 + secs
 
 
 def extract_audio(video_path: Path, out_dir: Path) -> Path:
