@@ -364,7 +364,8 @@ def _format_visual_events(events: list[VisualEvent]) -> str:
     if not events:
         return "No visual events."
     return "\n".join(
-        f"[{ev.timestamp:.1f}s] {ev.description} (cues: {', '.join(ev.cues) or 'none'})"
+        f"[{ev.timestamp:.1f}s] {_truncate(ev.description, 120)} "
+        f"(cues: {', '.join(ev.cues[:3]) or 'none'})"
         for ev in events
     )
 
@@ -409,7 +410,7 @@ class _GroqJsonStageAgent:
             resp = self._client.chat.completions.create(
                 model=self._model_id,
                 temperature=0.1,
-                max_tokens=8192,
+                max_tokens=3000,
                 response_format={"type": "json_object"},
                 messages=[
                     {"role": "system", "content": self._system_prompt},
@@ -424,7 +425,7 @@ class _GroqJsonStageAgent:
             resp = self._client.chat.completions.create(
                 model=self._model_id,
                 temperature=0.1,
-                max_tokens=8192,
+                max_tokens=3000,
                 messages=[
                     {"role": "system", "content": self._system_prompt},
                     {"role": "user", "content": prompt},
@@ -595,7 +596,7 @@ class StrandsBedrockAgentProvider:
         ext_prompt = (
             "Extract dish name, servings, ingredients (verbatim quantities), tools, and notes. "
             f"Visual events:\n{_format_visual_events(ctx.events)}\n\n"
-            f"Normalized:\n{norm_lines}\nRaw:\n{raw_lines}"
+            f"Sentences:\n{norm_lines}"
         )
         res3, ext_plan = _invoke_typed_output(
             ext_agent, ext_prompt, ExtractionPlan, service=service
