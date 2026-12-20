@@ -28,11 +28,14 @@ _stage_listener_var: ContextVar[Callable[[str], None] | None] = ContextVar(
 
 
 @contextmanager
-def stage_listener_context(callback: Callable[[str], None]) -> Iterator[None]:
-    """Bind a callback notified whenever log_stage enters a pipeline stage."""
+def stage_listener_context(
+    callback: Callable[[str], None],
+) -> Iterator[Callable[[str], None] | None]:
+    """Bind a stage callback and expose the previous listener for nested scopes."""
+    previous = _stage_listener_var.get()
     token = _stage_listener_var.set(callback)
     try:
-        yield
+        yield previous
     finally:
         _stage_listener_var.reset(token)
 
@@ -152,6 +155,13 @@ def configure_logging(settings: Settings) -> logging.Logger:
     )
 
 
+def stage_checkpoint(stage: StageName) -> None:
+    """Notify the job store so long local stages can stop between units of work."""
+    listener = _stage_listener_var.get()
+    if listener is not None and stage != "pipeline":
+        listener(stage)
+
+
 @contextmanager
 def log_stage(
     logger: logging.Logger,
@@ -161,9 +171,7 @@ def log_stage(
 ) -> Iterator[dict[str, Any]]:
     """Log stage start and end with elapsed duration_ms and collected metadata."""
     meta: dict[str, Any] = dict(initial_extra)
-    listener = _stage_listener_var.get()
-    if listener is not None and stage != "pipeline":
-        listener(stage)
+    stage_checkpoint(stage)
     logger.info(
         f"{stage}_start",
         extra={"stage": stage, "provider": provider, "extra_data": meta or None},

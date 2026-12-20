@@ -9,12 +9,14 @@ interface StepCardProps {
   step: RecipeStep;
   showOriginalPrimary?: boolean;
   visualNote?: string;
+  onSeek?: (seconds: number) => void;
 }
 
 export function StepCard({
   step,
   showOriginalPrimary = false,
   visualNote,
+  onSeek,
 }: StepCardProps) {
   const timeRange = formatTimeRange(step.start, step.end);
   const primaryText =
@@ -37,7 +39,11 @@ export function StepCard({
         {timeRange && (
           <Badge variant="secondary" className="font-[var(--font-mono)] text-xs">
             <Clock className="h-3 w-3" aria-hidden="true" />
-            <span>{timeRange}</span>
+            {onSeek && step.start !== null ? (
+              <button type="button" className="cursor-pointer underline underline-offset-2"
+                aria-label={`Watch step ${step.step_number} at ${timeRange}`}
+                onClick={() => onSeek(step.start!)}>{timeRange}</button>
+            ) : <span>{timeRange}</span>}
           </Badge>
         )}
       </div>
@@ -78,7 +84,7 @@ export function StepCard({
               <Quote className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
               <span>
                 {showOriginalPrimary
-                  ? "Cleaned English instruction"
+                  ? "Recipe instruction"
                   : "Original spoken quote (Dadi)"}
               </span>
             </span>

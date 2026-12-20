@@ -1,7 +1,12 @@
-"""Thread-safe in-memory job tracking and stage progress state."""
+"""Persistent SQLite job tracking and stage progress state."""
 
 from __future__ import annotations
 
+import hashlib
+import os
+import secrets
+import sqlite3
+from pathlib import Path
 from threading import Lock
 from typing import Literal
 
@@ -22,50 +27,97 @@ class JobRecord(BaseModel):
     error: str | None = None
 
 
+class JobCancelled(Exception):
+    """Cooperative stop at the next pipeline checkpoint."""
+
+
 class JobStore:
-    """Thread-safe store mapping job_id to JobRecord."""
+    """Persist transitions atomically. Terminal states cannot be overwritten."""
 
-    def __init__(self) -> None:
+    def __init__(self, path: Path | None = None) -> None:
         self._lock = Lock()
-        self._jobs: dict[str, JobRecord] = {}
+        if path:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path or ":memory:", check_same_thread=False)
+        with self.db:
+            self.db.execute("""CREATE TABLE IF NOT EXISTS jobs (
+                id TEXT PRIMARY KEY, status TEXT, stage TEXT, recipe TEXT, error TEXT,
+                owner INTEGER)""")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS media_access (
+                job_id TEXT PRIMARY KEY REFERENCES jobs(id), digest BLOB NOT NULL)""")
+            owners = self.db.execute(
+                "SELECT DISTINCT owner FROM jobs WHERE status IN ('queued','running')"
+            ).fetchall()
+            for (pid,) in owners:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    self.db.execute(
+                        "UPDATE jobs SET status='failed', error='Worker stopped. Retry upload.' "
+                        "WHERE owner=? AND status IN ('queued','running')",
+                        (pid,),
+                    )
+                except PermissionError:
+                    continue
 
-    def create(self, job_id: str) -> JobRecord:
-        """Create and register a new queued job."""
-        record = JobRecord(job_id=job_id, status="queued", stage="queued")
+    def create(self, job_id: str, media_token: str | None = None) -> JobRecord:
+        with self._lock, self.db:
+            self.db.execute(
+                "INSERT INTO jobs VALUES (?, 'queued','queued',NULL,NULL,?)", (job_id, os.getpid())
+            )
+            if media_token:
+                self.db.execute(
+                    "INSERT INTO media_access VALUES (?,?)",
+                    (job_id, hashlib.sha256(media_token.encode()).digest()),
+                )
+        return JobRecord(job_id=job_id)
+
+    def can_stream(self, job_id: str, media_token: str) -> bool:
         with self._lock:
-            self._jobs[job_id] = record
-        return record.model_copy()
+            row = self.db.execute(
+                "SELECT digest FROM media_access WHERE job_id=?", (job_id,)
+            ).fetchone()
+        return row is not None and secrets.compare_digest(
+            row[0], hashlib.sha256(media_token.encode()).digest()
+        )
 
     def get(self, job_id: str) -> JobRecord | None:
-        """Return a copy of the JobRecord if present."""
         with self._lock:
-            rec = self._jobs.get(job_id)
-            return rec.model_copy() if rec is not None else None
+            row = self.db.execute(
+                "SELECT status,stage,recipe,error FROM jobs WHERE id=?", (job_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        status, stage, recipe, error = row
+        return JobRecord(
+            job_id=job_id,
+            status=status,
+            stage=stage,
+            error=error,
+            recipe=Recipe.model_validate_json(recipe) if recipe else None,
+        )
+
+    def _update(self, job_id: str, fields: str, *values: str) -> bool:
+        with self._lock, self.db:
+            cursor = self.db.execute(
+                f"UPDATE jobs SET {fields} WHERE id=? AND status IN ('queued','running')",
+                (*values, job_id),
+            )
+            return cursor.rowcount > 0
 
     def set_running(self, job_id: str) -> None:
-        """Transition a job to running."""
-        with self._lock:
-            if job_id in self._jobs:
-                self._jobs[job_id].status = "running"
+        if not self._update(job_id, "status='running'"):
+            raise JobCancelled
 
     def set_stage(self, job_id: str, stage: str) -> None:
-        """Update the current pipeline stage for a job."""
-        with self._lock:
-            if job_id in self._jobs:
-                self._jobs[job_id].stage = stage
+        if not self._update(job_id, "stage=?", stage):
+            raise JobCancelled
 
     def set_done(self, job_id: str, recipe: Recipe) -> None:
-        """Mark a job done with its final validated Recipe."""
-        with self._lock:
-            if job_id in self._jobs:
-                self._jobs[job_id].status = "done"
-                self._jobs[job_id].stage = "done"
-                self._jobs[job_id].recipe = recipe
-                self._jobs[job_id].error = None
+        self._update(job_id, "status='done',stage='done',recipe=?", recipe.model_dump_json())
 
     def set_failed(self, job_id: str, error: str) -> None:
-        """Mark a job failed with an error message so polling terminates."""
-        with self._lock:
-            if job_id in self._jobs:
-                self._jobs[job_id].status = "failed"
-                self._jobs[job_id].error = error
+        self._update(job_id, "status='failed',error=?", error)
+
+    def cancel(self, job_id: str) -> None:
+        self._update(job_id, "status='failed',stage='cancelled',error='Cancelled by user'")

@@ -132,3 +132,20 @@
     break-inside: avoid;
   }
 }
+
+.print-recipe { display: none; }
+
+@media print {
+  @page { margin: 16mm; }
+  .print-recipe {
+    display: block;
+    color: #292421;
+    font: 11pt/1.5 "Mukta", sans-serif;
+    overflow-wrap: anywhere;
+  }
+  .print-recipe header { letter-spacing: 1.5pt; font-size: 9pt; }
+  .print-recipe h1 { font-size: 22pt; margin: 6pt 0; }
+  .print-recipe h2 { font-size: 15pt; margin: 16pt 0 4pt; break-after: avoid; }
+  .print-recipe section { break-inside: avoid; border-top: 1px solid #ded8d1; padding: 6pt 0; }
+  .print-recipe .print-note { color: #614839; font-size: 10pt; }
+}

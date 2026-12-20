@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event
+from time import perf_counter
 from typing import TypeVar
 
 from andaaz.config import Settings, load_settings, validate_startup
-from andaaz.errors import ConfigError, ProviderError
-from andaaz.logging_conf import get_logger, log_stage
-from andaaz.providers.agent_local import LocalAgentProvider
+from andaaz.errors import ConfigError, InputError, ProviderError
+from andaaz.logging_conf import get_logger, log_stage, stage_checkpoint, stage_listener_context
+from andaaz.providers.agent_local import LocalAgentProvider, corroborate_ingredients
 from andaaz.providers.base import (
     AgentProvider,
     StorageProvider,
@@ -26,11 +29,12 @@ from andaaz.providers.factory import (
 )
 from andaaz.providers.storage_local import LocalStorageProvider
 from andaaz.providers.stt_local import LocalWhisperSTTProvider
-from andaaz.providers.vision_local import LocalVisionProvider
+from andaaz.providers.vision_local import LocalVisionProvider, select_frames
 from andaaz.render import write_recipe_html
+from andaaz.review import review_recipe
 from andaaz.schemas import Recipe, Segment
 from andaaz.utils.audio import extract_audio
-from andaaz.utils.correlation import get_job_id, job_context
+from andaaz.utils.correlation import get_job_id, job_context, submit_with_context
 from andaaz.utils.frames import extract_frames
 
 logger = get_logger("pipeline")
@@ -106,7 +110,7 @@ def _resolve_providers(
             )
             storage = storage or LocalStorageProvider(cfg.data_dir)
             stt = stt or LocalWhisperSTTProvider(cfg)
-            vision = vision or LocalVisionProvider()
+            vision = vision or LocalVisionProvider(cfg)
             agent = agent or LocalAgentProvider()
 
     return _ResolvedProviders(
@@ -174,9 +178,12 @@ def describe_frames(
     cfg: Settings,
     resolved: _ResolvedProviders,
     job_id: str,
+    speech: list[Segment] | None = None,
 ) -> VisionResult:
-    """Analyze sampled video frames with optional fallback to local vision stub."""
-    return _with_fallback(
+    """Report the actual local analysis mode, including failed Ollama attempts."""
+    if isinstance(resolved.vision, LocalVisionProvider) and resolved.vision.model:
+        frames = select_frames(frames, cfg.local_vision_frame_budget, speech or [])
+    result = _with_fallback(
         cfg.allow_fallback,
         "vision",
         lambda: resolved.vision.analyze_frames(frames, job_id=job_id),
@@ -184,6 +191,64 @@ def describe_frames(
         resolved.labels,
         "vision",
     )
+    if resolved.labels["vision"] == "local":
+        if any(e.confidence for e in result.events):
+            resolved.labels["vision"] = f"local (ollama: {cfg.local_vision_model})"
+        else:
+            resolved.labels["vision"] = "local (stub)"
+            if result.n_failed_frames:
+                resolved.labels["fallback_used"] = "true"
+    return result
+
+
+def _analyze(
+    audio: Path,
+    frames: list[tuple[float, Path]],
+    cfg: Settings,
+    resolved: _ResolvedProviders,
+    job_id: str,
+) -> tuple[list[Segment], VisionResult]:
+    def speech() -> list[Segment]:
+        segments = transcribe(audio, cfg, resolved, job_id)
+        if not any(s.text.strip() for s in segments):
+            raise InputError("No speech recognized. Check the audio and Whisper language.")
+        return segments
+
+    if not (
+        cfg.local_parallel_inference
+        and frames
+        and isinstance(resolved.stt, LocalWhisperSTTProvider)
+        and resolved.stt.settings.whisper_device == "cpu"
+        and isinstance(resolved.vision, LocalVisionProvider)
+        and resolved.vision.model
+    ):
+        segments = speech()
+        return segments, describe_frames(frames, cfg, resolved, job_id, segments)
+
+    # Keep progress monotonic. Speech owns the stage listener until it finishes.
+    speech_done = Event()
+    stop = Event()
+
+    def vision() -> VisionResult:
+        def checkpoint(stage: str) -> None:
+            if stop.is_set():
+                raise CancelledError
+            if speech_done.is_set() and listener:
+                listener(stage)
+
+        with stage_listener_context(checkpoint) as listener:
+            return describe_frames(frames, cfg, resolved, job_id)
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="local-vision") as pool:
+        pending = submit_with_context(pool, vision)
+        try:
+            segments = speech()
+            stage_checkpoint("vision")
+            speech_done.set()
+            return segments, pending.result()
+        finally:
+            # Stop at the next frame if speech fails or the user cancels the job.
+            stop.set()
 
 
 def build_recipe(
@@ -194,24 +259,27 @@ def build_recipe(
     job_id: str,
 ) -> Recipe:
     """Synthesize a validated Recipe from transcript segments and visual events."""
-    return _with_fallback(
+    events = [e for e in vision_result.events if e.confidence > 0]
+    recipe = _with_fallback(
         cfg.allow_fallback,
         "agent",
         lambda: resolved.agent.synthesize_recipe(
             segments=segments,
-            events=vision_result.events,
+            events=events,
             job_id=job_id,
             providers=resolved.labels,
         ),
         lambda: LocalAgentProvider().synthesize_recipe(
             segments=segments,
-            events=vision_result.events,
+            events=events,
             job_id=job_id,
             providers=resolved.labels,
         ),
         resolved.labels,
         "agent",
     )
+    corroborate_ingredients(recipe, events)
+    return review_recipe(recipe, segments, events, cfg.culinary_priors_enabled)
 
 
 def write_outputs(
@@ -282,14 +350,17 @@ def process(
     ) as meta:
         audio_path = extract_audio(video_path, job_out_dir)
         frames = sample_frames(video_path, job_out_dir, resolved_settings, resolved, active_job)
-        segments = transcribe(audio_path, resolved_settings, resolved, active_job)
+        segments, vision_result = _analyze(
+            audio_path, frames, resolved_settings, resolved, active_job
+        )
         transcript_lines = [f"[{s.start:6.2f}s - {s.end:6.2f}s] {s.text}" for s in segments]
         (job_out_dir / "transcript.txt").write_text(
             "\n".join(transcript_lines) + ("\n" if transcript_lines else ""),
             encoding="utf-8",
         )
-        vision_result = describe_frames(frames, resolved_settings, resolved, active_job)
+        agent_start = perf_counter()
         recipe = build_recipe(segments, vision_result, resolved_settings, resolved, active_job)
+        meta["synthesis_ms"] = round((perf_counter() - agent_start) * 1000, 2)
         write_outputs(recipe, job_out_dir, resolved_settings, resolved, active_job)
 
         meta["segments"] = len(segments)

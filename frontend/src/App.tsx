@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { fetchHealth, fetchRecipe, uploadVideo } from "@/api";
+import { cancelJob, fetchHealth, fetchRecipe, uploadVideo } from "@/api";
 import { AppHeader } from "@/components/AppHeader";
 import { Footer } from "@/components/Footer";
 import { HowItWorks } from "@/components/HowItWorks";
@@ -23,14 +23,17 @@ function AndaazAppContent() {
   const { pushToast } = useToast();
   const { recent, addRecent, clearRecent } = useRecentRecipes();
 
-  const [jobId, setJobId] = useState<string | null>(null);
+  const [jobId, setJobId] = useState<string | null>(() => {
+    try { return sessionStorage.getItem("andaaz.activeJob"); } catch { return null; }
+  });
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
   const [loadingRecentId, setLoadingRecentId] = useState<string | null>(null);
+  const [language, setLanguage] = useState("");
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [healthProviders, setHealthProviders] = useState<Record<string, string>>({});
 
-  const { job, pollError, retryPolling } = useJob(jobId);
+  const { job, pollError, retryPolling, isSlow } = useJob(jobId);
   const activeRecipe = selectedRecipe ?? job?.recipe ?? null;
 
   useEffect(() => {
@@ -52,7 +55,7 @@ function AndaazAppContent() {
     setSelectedRecipe(null);
     setUploadProgress(0);
     try {
-      const id = await uploadVideo(file, (pct) => setUploadProgress(pct));
+      const id = await uploadVideo(file, (pct) => setUploadProgress(pct), language);
       setJobId(id);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Upload failed.";
@@ -84,6 +87,33 @@ function AndaazAppContent() {
     setUploadError(null);
   };
 
+  useEffect(() => {
+    try {
+      if (jobId && !activeRecipe && job?.status !== "failed") {
+        sessionStorage.setItem("andaaz.activeJob", jobId);
+      } else {
+        sessionStorage.removeItem("andaaz.activeJob");
+      }
+    } catch { /* Session storage may be disabled. */ }
+  }, [jobId, activeRecipe, job?.status]);
+
+  const handleCancel = async () => {
+    if (jobId && job?.status !== "failed") {
+      try {
+        const result = await cancelJob(jobId);
+        if (result.status === "done") {
+          retryPolling();
+          return;
+        }
+        pushToast("Cancellation recorded. The current operation may finish first.", "success");
+      } catch (error) {
+        pushToast(error instanceof Error ? error.message : "Could not cancel job", "error");
+        return;
+      }
+    }
+    handleReset();
+  };
+
   const failureMessage =
     job?.status === "failed"
       ? (job.error ?? "Pipeline failed.")
@@ -100,20 +130,21 @@ function AndaazAppContent() {
       <AppHeader
         theme={theme}
         onToggleTheme={toggleTheme}
-        showReset={isProcessing || Boolean(activeRecipe)}
+        showReset={Boolean(activeRecipe) || Boolean(pollError)}
         onReset={handleReset}
       />
 
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 sm:py-10">
         {activeRecipe ? (
-          <RecipeView recipe={activeRecipe} onReset={handleReset} />
+          <RecipeView key={activeRecipe.job_id} recipe={activeRecipe} onReset={handleReset} onReview={addRecent} />
         ) : isProcessing && jobId ? (
           <StageStepper
             jobId={jobId}
             stage={job?.stage ?? "queued"}
             status={job?.status}
             errorMessage={failureMessage}
-            onCancel={handleReset}
+            onCancel={handleCancel}
+            isSlow={isSlow}
             onRetryPolling={retryPolling}
           />
         ) : (
@@ -142,6 +173,17 @@ function AndaazAppContent() {
               </div>
             </section>
 
+            {healthProviders.agent === "local" && healthProviders.llm === "local" && (
+              <label className="flex flex-wrap items-center justify-center gap-3 text-sm font-medium">
+                Instruction language
+                <select className="rounded-lg border bg-[var(--surface)] p-2" value={language}
+                  disabled={uploadProgress !== null} onChange={e => setLanguage(e.target.value)}>
+                  <option value="">Server default</option>
+                  {["English", "Hindi", "Hinglish"].map(lang =>
+                    <option value={lang} key={lang}>{lang} · local Ollama</option>)}
+                </select>
+              </label>
+            )}
             <UploadDropzone
               onFileSelected={(f) => void handleFileSelected(f)}
               disabled={uploadProgress !== null}

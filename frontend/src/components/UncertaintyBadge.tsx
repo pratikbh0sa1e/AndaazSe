@@ -12,17 +12,19 @@ interface UncertaintyBadgeProps {
 }
 
 export function UncertaintyBadge({ uncertainty }: UncertaintyBadgeProps) {
+  const unclear = uncertainty.term === "unclear ingredient";
+  const label = unclear ? "Check transcript" : "Dadi's estimate";
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
           type="button"
           className="inline-flex items-center gap-1.5 rounded-full border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 py-1 text-xs font-semibold text-[var(--warn-text)] shadow-xs transition-transform hover:scale-[1.02] cursor-pointer"
-          aria-label={`Dadi's estimate: ${uncertainty.term} (${uncertainty.confidence} confidence). Click for details.`}
+          aria-label={`${label}: ${uncertainty.term} (${uncertainty.confidence} confidence). Click for details.`}
         >
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>
-            Dadi&apos;s estimate: &ldquo;{uncertainty.term}&rdquo;
+            {label}: &ldquo;{uncertainty.term}&rdquo;
           </span>
           <Badge variant="outline" className="ml-0.5 border-[var(--warn-border)]/40 px-1.5 py-0 text-[10px] uppercase">
             {uncertainty.confidence}
@@ -48,9 +50,11 @@ export function UncertaintyBadge({ uncertainty }: UncertaintyBadgeProps) {
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
             <div>
               <span className="font-semibold text-[var(--ink)]">
-                Possible interpretation (not an exact measurement):{" "}
+                {unclear ? "Uncertain ingredient" : "Possible interpretation (not an exact measurement)"}:{" "}
               </span>
-              {uncertainty.interpretation ?? "Left to your judgement — no exact amount stated."}
+              {unclear
+                ? "Check the audio before using this ingredient or amount."
+                : uncertainty.interpretation ?? "Left to your judgement — no exact amount stated."}
             </div>
           </div>
 

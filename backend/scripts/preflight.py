@@ -10,6 +10,7 @@ import re
 import sys
 import time
 import wave
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any  # Any: boto3 client responses & raw AWS JSON payloads
 
@@ -246,11 +247,12 @@ def check_transcribe(settings: Settings, audio_path: Path | None) -> bool:
         print(f"[FAIL] Transcribe short job: {_err_code(exc)} - {exc}")
         return False
     finally:
-        for cleanup in (
+        cleanups: tuple[Callable[[], Any], ...] = (
             lambda: transcribe.delete_transcription_job(TranscriptionJobName=job_name),
             lambda: s3.delete_object(Bucket=bucket, Key=s3_key),
             lambda: s3.delete_object(Bucket=bucket, Key=out_key),
-        ):
+        )
+        for cleanup in cleanups:
             with contextlib.suppress(Exception):
                 cleanup()
 

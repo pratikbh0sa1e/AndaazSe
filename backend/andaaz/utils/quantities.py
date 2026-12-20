@@ -15,7 +15,7 @@ _APPROX_WORDS = r"(?:lagbhag|approx(?:imately)?|around|about|लगभग)"
 _NUMBER_TOKEN = (
     r"(?:[\d\u0966-\u096F]+(?:\.[\d\u0966-\u096F]+)?|"
     r"ek|do|teen|char|paanch|panch|aadha|dedh|dhai|sau|"
-    r"एक|दो|तीन|चार|पांच|पाँच|आधा|डेढ़|ढाई|सौ)"
+    r"दो सौ|दोसो|एक|दो|तीन|चार|पांच|पाँच|आधा|डेढ़|ढाई|सौ)"
 )
 _EXACT_UNITS: tuple[str, ...] = (
     "kilo",
@@ -41,6 +41,8 @@ _EXACT_UNITS: tuple[str, ...] = (
     "ग्राम",
     "गिलास",
     "कटोरी",
+    "बड़े चम्मच",
+    "छोटे चम्मच",
     "चम्मच",
     "कप",
     "एमएल",
@@ -64,8 +66,8 @@ _FUZZY_UNIT_TARGETS: tuple[str, ...] = (
 _FUZZY_UNIT_MIN_RATIO = 0.72
 _UNIT_ALT = "|".join(re.escape(u) for u in _EXACT_UNITS)
 _EXPLICIT_QTY_RE = re.compile(
-    rf"(?P<approx>{_APPROX_WORDS}\s+)?(?P<num>(?:{_NUMBER_TOKEN}\s+){{1,3}})"
-    rf"(?P<unit>[\w\u0900-\u097F]+)",
+    rf"(?<![\w\u0900-\u097F])(?P<approx>{_APPROX_WORDS}\s+)?(?P<num>(?:{_NUMBER_TOKEN}\s+){{1,3}})"
+    rf"(?P<unit>(?:बड़े |छोटे )?[\w\u0900-\u097F]+)",
     flags=re.IGNORECASE | re.UNICODE,
 )
 _EXACT_UNIT_SET = frozenset(u.lower() for u in _EXACT_UNITS)

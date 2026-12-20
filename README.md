@@ -2,7 +2,7 @@
 
 **Andaaz Se** turns a grandmother's (Dadi's) Hinglish cooking video into a beginner-friendly recipe (`recipe.json`, `recipe.html`, and a React UI) that **preserves vague quantities** (`"thoda sa"`, `"andaza se"`, `"chutki bhar"`) with explicit uncertainty badges instead of inventing gram or milliliter numbers.
 
-> Architecture single source of truth: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+See the [progress tracker](docs/progress-tracker.md), [local benchmark results](docs/LOCAL_BENCHMARKS.md) and [architecture](docs/ARCHITECTURE.md).
 
 ## Screenshots
 
@@ -20,7 +20,7 @@
   Video (.mp4/.mov/.mkv/.webm)
      ├──► Audio (16kHz WAV, ffmpeg) ──► STTProvider (local: Whisper | aws: Transcribe) ──┐
      │                                                                                    ▼
-     └──► Frames (1/8s, <=1024px)   ──► VisionProvider (local: stub | aws: Bedrock) ──► AgentProvider
+     └──► Frames (1/8s, <=1024px)   ──► VisionProvider (local: stub/Ollama | aws: Bedrock | gemini) ──► AgentProvider
                                                                                           │
                                                                                           ▼
                                                                           repair_uncertainties() + Recipe
@@ -80,7 +80,7 @@ uv run andaaz-evidence <job_id>
 | Variable | Default | Description |
 |---|---|---|
 | `STT_PROVIDER` | `local` | `local` (faster-whisper) or `aws` (Amazon Transcribe) |
-| `VISION_PROVIDER` | `local` | `local` (stub) or `aws` (Bedrock Claude) |
+| `VISION_PROVIDER` | `local` | `local` (stub or Ollama), `gemini` or `aws` (Bedrock Claude) |
 | `LLM_PROVIDER` | `local` | `local` or `bedrock` |
 | `STORAGE_PROVIDER` | `local` | `local` (`DATA_DIR/storage`) or `s3` |
 | `AGENT_PROVIDER` | `local` | `local` (rule-based) or `strands` (Strands Agents SDK) |
@@ -95,7 +95,19 @@ uv run andaaz-evidence <job_id>
 | `TRANSCRIBE_MODE` | `hi` | `hi` (`hi-IN`), `multi`, or `auto` |
 | `TRANSCRIBE_LANGUAGE_OPTIONS` | `hi-IN,en-IN` | Languages for `multi` / `auto` modes |
 | `WHISPER_MODEL` | `small` | Local faster-whisper model |
-| `WHISPER_DEVICE` | `cpu` | `cpu` or `cuda` |
+| `WHISPER_DEVICE` | `cpu` | `cpu`, `cuda` or experimental `mps` with CPU fallback |
+| `WHISPER_BATCH_SIZE` | `1` | Use the standard decoder at 1, or process 2–32 audio chunks per batch. Higher values require more memory. |
+| `WHISPER_BEAM_SIZE` | `3` | Search width from 1 to 10. Smaller values can change the transcript. |
+| `WHISPER_LANGUAGE` | `hi` | Set to empty for auto-detection |
+| `WHISPER_WORD_TIMESTAMPS` | `true` | Align steps to words and inspect word confidence |
+| `LOCAL_AGENT_MODE` | `rules` | Use `ollama` to rewrite local step instructions |
+| `LOCAL_AGENT_MODEL` | `qwen2.5:7b-instruct` | Local Ollama text model tag |
+| `RECIPE_LANGUAGE` | `Hinglish` | `English`, `Hindi` or `Hinglish` for Ollama instructions |
+| `LOCAL_PARALLEL_INFERENCE` | `false` | Run CPU Whisper and local Ollama vision together. Benchmark first. This slowed the sample on Apple M5. |
+| `LOCAL_VISION_MODE` | `stub` | Set to `ollama` for local frame analysis |
+| `LOCAL_VISION_MODEL` | `moondream` | Installed Ollama vision model tag |
+| `LOCAL_VISION_FRAME_BUDGET` | `0` | Maximum number of sampled images sent to local Ollama. Zero keeps all candidates. |
+| `CULINARY_PRIORS_ENABLED` | `false` | Allow a low-confidence ghee ratio for carrot halwa |
 | `DATA_DIR` | `./data` | Uploaded videos and local storage root |
 | `OUT_DIR` | `./out` | Output `recipe.json`, `recipe.html`, `aws_evidence.md` |
 | `LOG_LEVEL` | `INFO` | Structured log level |
@@ -103,7 +115,7 @@ uv run andaaz-evidence <job_id>
 | `LOG_MAX_BYTES` | `5242880` | Max log file size before rotation |
 | `LOG_BACKUP_COUNT` | `3` | Rotated log backups retained |
 | `VISION_MAX_WORKERS` | `4` | Concurrent Bedrock vision worker threads |
-| `FRAME_INTERVAL_S` | `8` | Seconds between sampled video frames |
+| `FRAME_INTERVAL_S` | `8` | Maximum gap between samples before the frame cap. Scene cuts can trigger earlier samples |
 | `MAX_FRAMES` | `40` | Maximum frames sampled per video |
 | `MAX_UPLOAD_MB` | `200` | Maximum multipart video upload size (MB) |
 
@@ -120,10 +132,57 @@ cd backend
 uv run andaaz-tail-logs
 ```
 
+## Local processing
+
+With Ollama running on `127.0.0.1:11434`, install a vision model such as `ollama pull moondream`, set `LOCAL_VISION_MODE=ollama` in the backend environment and restart the server. The app samples frames, skips similar images and reports the actual mode on the recipe. It never downloads a model from Ollama automatically.
+
+The active job survives a same-tab refresh. Job status and finished recipes persist in `DATA_DIR/jobs.sqlite3`. Keep this directory private. Cancel stops at the next checkpoint and leaves existing files on disk. A server restart cannot resume unfinished inference.
+
+### Optional Apple Silicon settings
+
+For faster processing with the same Small, Moondream and Qwen models, try these backend environment settings and restart the server. Run Ollama locally with the two models installed. See the [measured trade-offs](docs/LOCAL_BENCHMARKS.md).
+
+```dotenv
+WHISPER_DEVICE=mps
+WHISPER_BATCH_SIZE=8
+WHISPER_BEAM_SIZE=2
+LOCAL_VISION_MODE=ollama
+LOCAL_VISION_FRAME_BUDGET=12
+LOCAL_AGENT_MODE=ollama
+LOCAL_PARALLEL_INFERENCE=false
+```
+
+The frame budget applies after extraction. The app chooses one image per group of consecutive samples and favors frames aligned with spoken ingredient additions. Parallel mode has no transcript during selection and prefers the middle image. Short events may be missed. Batched speech recognition can change quantities, words and step boundaries. Check results against the recording. For the original speech and vision settings, use CPU, batch size 1, beam size 3 and frame budget 0.
+
+### Review and edit
+
+With both the agent and LLM set to `local`, run `ollama pull qwen2.5:7b-instruct` and select an instruction language when uploading. This activates the local editor for that job. It translates recognized short commands without a model call and uses Ollama for other eligible instructions. The editor checks action order, script, known ingredients and amounts. If an action-only rewrite fails validation, a short action cue can appear alongside the complete source wording. Complex or uncertain instructions may keep the original wording. The result can mix languages. Quoted speech and measurements retain their source language.
+
+Click a step time to seek the original media. Playback requires the original browser’s 30-day upload cookie. Older uploads without this cookie cannot be streamed. Keep the server private because recipe URLs are still accessible by job ID. Use **Review & edit** to correct the title, ingredients or instructions. Edits stay in the current browser. **Restore original** discards them. **Copy**, **JSON**, cook mode and **Print / Save PDF** use the displayed recipe. Select Save as PDF in the print dialog. **Original HTML** opens the server version.
+
+Batch size scales only exact numeric amounts or supported Hindi number words with known units. Vague terms, source quotes, cooking times and unverified edits stay unchanged. Reconcile any quantities mentioned in the original steps before cooking.
+
+### Benchmarks
+
+See the [local benchmark results](docs/LOCAL_BENCHMARKS.md) for speech, frame analysis and a full upload on Apple Silicon.
+
+Run from `backend` with FFmpeg installed and `data/sample.mp4` available. The ASR models must already be cached. Run each in a fresh process. The default speech window is the first 60 seconds. Use `mlx-windowed` to compare 12-second windows. MLX needs Apple Silicon.
+
+```sh
+uv run --extra local python -m scripts.benchmark faster small
+uv run --extra local python -m scripts.benchmark faster medium
+uv run --extra local python -m scripts.benchmark faster large-v3-turbo
+uv run --no-project --python 3.11 --with mlx-whisper python -m scripts.benchmark mlx mlx-community/whisper-small-mlx
+uv run python -m scripts.benchmark vision moondream
+```
+
+The speech report includes load and inference time, process peak memory and transcript segments. Visual checks use the 12 frames in `eval/gold/sample-visual.json` and count mentions of expected terms. This is a spot check. A matching word alone cannot validate an entire caption. The client memory figure excludes Ollama. Six hand-labeled text cases in `eval/gold/cooking.json` run in CI without model downloads.
+
 ## Known Limitations
 
 - **Vague quantities are preserved, not resolved, by design:** `"thoda sa"` or `"andaza se"` never becomes a gram/ml number unless visual evidence supports an estimate in `Uncertainty.interpretation` (`confidence <= medium`).
-- **Local mode has no visual analysis:** `VISION_PROVIDER=local` returns `confidence=0.0` placeholder events and renders `no visual analysis (local mode)`.
+- **Local vision** defaults to a zero-confidence stub. Ollama needs an installed image-capable model. A failed request falls back to the stub for the entire job. Review the final provider label.
+- **Recipe quality** depends on speech clarity. Review warnings identify low-confidence steps, implausible timings and unmatched quantities. A completed job can still omit ingredients or contain transcription errors.
 - **Live AWS execution is currently unverified:** Wait for AWS credentials, S3 bucket, and Bedrock model access to run `uv run andaaz-preflight --i-want-aws`.
 
 ## How to Extend

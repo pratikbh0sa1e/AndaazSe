@@ -1,4 +1,7 @@
-import { useState } from "react";
+import { PrintRecipe } from "./PrintRecipe";
+import { RecipeEditor } from "./RecipeEditor";
+import { loadReview, saveReview, scaledRecipe } from "@/lib/reviewRecipe";
+import { useRef, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
@@ -26,17 +29,53 @@ import type { Recipe } from "@/types";
 
 interface RecipeViewProps {
   recipe: Recipe;
+  onReview?: (recipe: Recipe) => void;
   onReset: () => void;
 }
 
-export function RecipeView({ recipe, onReset }: RecipeViewProps) {
+export function RecipeView({ recipe: original, onReset, onReview }: RecipeViewProps) {
   const { pushToast } = useToast();
+  const [base, setBase] = useState(() => loadReview(original));
+  const [editing, setEditing] = useState(false);
+  const [factor, setFactor] = useState(1);
+  const [position, setPosition] = useState<number | null>(null);
+  const video = useRef<HTMLVideoElement>(null);
+  const recipe = scaledRecipe(base, factor);
+
+  function persist(draft: Recipe | null) {
+    try {
+      saveReview(original, draft);
+      onReview?.(draft ?? original);
+      pushToast(draft ? "Changes saved in this browser" : "Original restored", "success");
+    } catch {
+      pushToast("Storage unavailable. Export JSON to keep this review.", "error");
+    }
+    setBase(draft ?? original);
+    setEditing(false);
+    setFactor(1);
+    setStepFilter("all");
+  }
+
+  function seek(seconds: number) {
+    setPosition(seconds);
+    if (video.current) {
+      if (video.current.readyState >= 1 || Number.isFinite(video.current.duration)) {
+        video.current.currentTime = seconds;
+      }
+      video.current.scrollIntoView?.({ block: "center" });
+    }
+  }
+
   const [stepFilter, setStepFilter] = useState<"all" | "uncertain">("all");
   const [showOriginalPrimary, setShowOriginalPrimary] = useState(false);
   const [cookModeOpen, setCookModeOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const totalEstimates = countUncertainties(recipe);
+  const transcriptFlags = recipe.ingredients.flatMap(ingredient =>
+    ingredient.uncertainties.filter(u => u.term === "unclear ingredient")
+  ).length;
+  const totalEstimates = countUncertainties(recipe) - transcriptFlags;
+  const otherNotes = recipe.notes.filter(note => !note.startsWith("Review needed"));
   const uncertainStepsCount = recipe.steps.filter(
     (s) => s.uncertainties.length > 0,
   ).length;
@@ -70,8 +109,13 @@ export function RecipeView({ recipe, onReset }: RecipeViewProps) {
   };
 
   return (
-    <div className="space-y-6">
+    <>
+    <PrintRecipe recipe={recipe} />
+    <div className="no-print space-y-6">
       <ProvidersBanner providers={recipe.providers} />
+      {recipe.notes.filter(note => note.startsWith("Review needed")).map(note => (
+        <p key={note} role="status" className="rounded-lg border p-3 font-medium">{note}</p>
+      ))}
 
       <Card className="p-6 sm:p-8">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
@@ -87,6 +131,7 @@ export function RecipeView({ recipe, onReset }: RecipeViewProps) {
                 <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
                   {totalEstimates} estimates Dadi left to your judgement
+                  {transcriptFlags > 0 && ` · ${transcriptFlags} ingredient checks`}
                 </span>
               </Badge>
             </div>
@@ -120,7 +165,7 @@ export function RecipeView({ recipe, onReset }: RecipeViewProps) {
             </Button>
             <Button variant="outline" size="sm" onClick={() => window.print()}>
               <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Print</span>
+              <span>Print / Save PDF</span>
             </Button>
             <Button variant="outline" size="sm" onClick={handleDownloadJson}>
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -133,12 +178,40 @@ export function RecipeView({ recipe, onReset }: RecipeViewProps) {
                 rel="noopener noreferrer"
               >
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>HTML</span>
+                <span>Original HTML</span>
               </a>
             </Button>
           </div>
         </div>
       </Card>
+
+      <div className="no-print flex flex-wrap items-center gap-3">
+        <Button size="sm" variant="secondary" onClick={() => { setEditing(true); setFactor(1); }} disabled={editing}>
+          Review &amp; edit
+        </Button>
+        {base !== original && !editing && <Button size="sm" variant="ghost"
+          onClick={() => persist(null)}>Restore original</Button>}
+        <label className="flex items-center gap-2 text-sm font-medium">Batch size
+          <select value={factor} disabled={editing} onChange={e => setFactor(Number(e.target.value))}
+            className="rounded-lg border bg-[var(--surface)] px-3 py-2">
+            {[0.5, 1, 1.5, 2, 3, 4].map(n => <option value={n} key={n}>{n}×</option>)}
+          </select>
+        </label>
+        <span className="text-xs text-[var(--ink-muted)]">Only recognized exact quantities scale. Steps stay at original amounts.</span>
+      </div>
+      {position !== null && (
+        <Card className="no-print p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-semibold">Source video</h2>
+            <Button variant="outline" size="sm" onClick={() => setPosition(null)}>Close video</Button>
+          </div>
+          <video ref={video} controls playsInline preload="metadata" className="mx-auto max-h-[55vh] w-full rounded-xl bg-black"
+            src={`/api/jobs/${encodeURIComponent(recipe.job_id)}/source`}
+            onLoadedMetadata={e => seek(Math.min(position, e.currentTarget.duration))}
+            onError={() => pushToast("Original media unavailable or unsupported by this browser.", "error")} />
+        </Card>
+      )}
+      {editing && <RecipeEditor onSeek={seek} recipe={base} onSave={persist} onCancel={() => setEditing(false)} />}
 
       <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
         <aside className="space-y-6 lg:col-span-4">
@@ -162,7 +235,7 @@ export function RecipeView({ recipe, onReset }: RecipeViewProps) {
             </Card>
           )}
 
-          {recipe.notes.length > 0 && (
+          {otherNotes.length > 0 && (
             <Card className="print-break-inside-avoid">
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
@@ -172,7 +245,7 @@ export function RecipeView({ recipe, onReset }: RecipeViewProps) {
               </CardHeader>
               <CardContent>
                 <ul className="list-disc space-y-1.5 pl-4 text-sm text-[var(--ink-muted)]">
-                  {recipe.notes.map((note, idx) => (
+                  {otherNotes.map((note, idx) => (
                     <li key={idx}>{note}</li>
                   ))}
                 </ul>
@@ -238,6 +311,7 @@ export function RecipeView({ recipe, onReset }: RecipeViewProps) {
                   key={step.step_number}
                   step={step}
                   showOriginalPrimary={showOriginalPrimary}
+                  onSeek={seek}
                 />
               ))}
             </div>
@@ -259,5 +333,6 @@ export function RecipeView({ recipe, onReset }: RecipeViewProps) {
         />
       )}
     </div>
+    </>
   );
 }

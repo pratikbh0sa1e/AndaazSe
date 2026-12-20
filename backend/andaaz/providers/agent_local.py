@@ -42,16 +42,24 @@ _SENSORY_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 # Genuine Roman/English/Devanagari ingredient vocabulary (no clip-specific ASR typos).
 _INGREDIENT_ALIASES: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("gajar", "carrot", "carrots", "गाजर"), "Gajar (carrots)"),
+    (("gajar", "gaajar", "carrot", "carrots", "गाजर"), "Gajar (carrots)"),
+    (("kesar", "saffron", "केसर"), "Kesar (saffron)"),
+    (("cream", "malai", "मलाई"), "Malai (cream)"),
     (("ghee", "घी"), "Ghee"),
+    (("onion", "onions", "pyaaz", "pyaz", "प्याज़", "प्याज"), "Pyaaz (onion)"),
+    (("tomato", "tomatoes", "tamatar", "टमाटर"), "Tamatar (tomato)"),
+    (("capsicum", "bell pepper", "shimla mirch", "शिमला मिर्च"), "Shimla mirch (bell pepper)"),
+    (("ginger", "adrak", "अदरक"), "Adrak (ginger)"),
+    (("garlic", "lehsun", "लहसुन"), "Lehsun (garlic)"),
     (("doodh", "milk", "दूध"), "Doodh (milk)"),
     (("cheeni", "sugar", "चीनी"), "Cheeni (sugar)"),
     (("mishri", "मिश्री"), "Mishri (rock sugar)"),
     (("paneer", "पनीर"), "Paneer"),
     (("khoya", "mawa", "खोया", "मावा"), "Khoya / Mawa"),
-    (("elaichi", "cardamom", "इलायची"), "Elaichi (cardamom)"),
-    (("kaju", "cashew", "काजू"), "Kaju (cashews)"),
-    (("badam", "almond", "बादाम"), "Badam (almonds)"),
+    (("beetroot", "beet", "chukandar", "चुकंदर", "चुकन्दर"), "Chukandar (beetroot)"),
+    (("elaichi", "cardamom", "इलायची", "इलाइची"), "Elaichi (cardamom)"),
+    (("kaju", "cashew", "cashews", "काजू"), "Kaju (cashews)"),
+    (("badam", "almond", "almonds", "बादाम"), "Badam (almonds)"),
     (("pista", "पिस्ता"), "Pista (pistachios)"),
     (("kishmish", "raisins", "किशमिश"), "Kishmish (raisins)"),
     (("namak", "salt", "नमक"), "Namak (salt)"),
@@ -135,6 +143,7 @@ _COOKING_VERBS: tuple[str, ...] = (
     "cook",
     "stir",
     "peel",
+    "cut",
     "grate",
     "mash",
     "boil",
@@ -149,6 +158,11 @@ _COOKING_VERBS: tuple[str, ...] = (
     "kaat",
     "chheel",
     "ubalo",
+    "ubaal",
+    "pees",
+    "bhun",
+    "लेकर",
+    "धोकर",
     "पका",
     "डाल",
     "भून",
@@ -183,6 +197,11 @@ def classify_sentence(text: str, has_seen_cooking: bool) -> SentenceKind:
     lower = text.lower()
     if any(_contains_alias(lower, kw) for kw in _ASIDE_KEYWORDS):
         return "aside"
+    if not has_seen_cooking and (
+        lower.startswith(("ना तो ", "न तो ", "na toh ", "na to "))
+        or re.search(r"सीक्रेट|सिक्रेट|secret", lower)
+    ):
+        return "intro"
     has_verb = any(_contains_alias(lower, v) for v in _COOKING_VERBS)
     has_ing = any(_contains_alias(lower, a) for aliases, _ in _INGREDIENT_ALIASES for a in aliases)
     if not has_seen_cooking and not has_verb:
@@ -202,14 +221,13 @@ def _contains_alias(lower_text: str, alias: str) -> bool:
 
 def _bind_quantity_in_sentence(
     text: str,
-    source_span: str,
 ) -> tuple[str, str, str | None, list[Uncertainty]]:
     """Determine (display_qty, quantity_kind, quantity_text, uncertainties) for a sentence."""
     parsed = parse_explicit_quantities(text)
     if parsed:
         chosen = parsed[0]
         uncertainties = (
-            [Uncertainty(term="lagbhag", interpretation=chosen.text, confidence="low")]
+            [Uncertainty(term="lagbhag", evidence=chosen.text, confidence="low")]
             if chosen.kind == "approximate"
             else []
         )
@@ -227,32 +245,50 @@ def _bind_quantity_in_sentence(
             )
             for m in vague_matches
         ]
-        # Display canonical vague term in qty; raw wording remains in step.spoken.
-        return chosen_v.term, "vague", chosen_v.term, uncertainties
+        return chosen_v.spoken, "vague", chosen_v.spoken, uncertainties
 
-    del source_span
     return "not stated", "unspecified", None, []
 
 
-def _find_adjacent_quantity(
-    segments: list[Segment],
-    idx: int,
-) -> tuple[str, str, str | None, list[Uncertainty]] | None:
-    for n_idx in (idx - 1, idx + 1):
-        if not (0 <= n_idx < len(segments)):
-            continue
-        parsed = parse_explicit_quantities(segments[n_idx].text)
-        if not parsed:
-            continue
-        qty_text = parsed[0].text
-        kind = parsed[0].kind
-        uncs = (
-            [Uncertainty(term="lagbhag", interpretation=qty_text, confidence="low")]
-            if kind == "approximate"
-            else []
-        )
-        return qty_text, kind, qty_text, uncs
-    return None
+def _adjacent_amount(segments: list[Segment], idx: int) -> Segment | None:
+    """Only attach an isolated measurement with one possible neighboring ingredient."""
+    if idx + 1 >= len(segments):
+        return None
+    current, following = segments[idx : idx + 2]
+    if following.start - current.end > 2 or len(ingredient_labels(current.text)) != 1:
+        return None
+    amount = following.text.strip(" .,!?।")
+    parsed = parse_explicit_quantities(amount)
+    if len(parsed) != 1 or parsed[0].text != amount:
+        return None
+    if (
+        idx + 2 < len(segments)
+        and segments[idx + 2].start - following.end <= 2
+        and ingredient_labels(segments[idx + 2].text)
+    ):
+        return None
+    return following
+
+
+def ingredient_vocabulary(labels: list[str]) -> set[str]:
+    """Words for the same ingredients in all supported languages."""
+    return {
+        word
+        for aliases, label in _INGREDIENT_ALIASES
+        if label in labels
+        for alias in aliases
+        for word in alias.split()
+    }
+
+
+def ingredient_labels(text: str) -> list[str]:
+    """Match transcript and visual ingredient vocabulary across supported languages."""
+    lower = text.lower()
+    return [
+        label
+        for aliases, label in _INGREDIENT_ALIASES
+        if any(_contains_alias(lower, a) for a in aliases)
+    ]
 
 
 def _build_ingredient(
@@ -263,11 +299,12 @@ def _build_ingredient(
 ) -> Ingredient:
     seg = segments[idx]
     span_label = f"s{idx}:{seg.start:.1f}-{seg.end:.1f}s"
-    qty, kind, qty_text, uncertainties = _bind_quantity_in_sentence(clause, span_label)
+    qty, kind, qty_text, uncertainties = _bind_quantity_in_sentence(clause)
     if kind == "unspecified":
-        adj = _find_adjacent_quantity(segments, idx)
+        adj = _adjacent_amount(segments, idx)
         if adj is not None:
-            qty, kind, qty_text, uncertainties = adj
+            qty, kind, qty_text, uncertainties = _bind_quantity_in_sentence(adj.text)
+            span_label = f"s{idx}-s{idx + 1}:{seg.start:.1f}-{adj.end:.1f}s"
 
     ing = Ingredient(
         item=label,
@@ -285,18 +322,71 @@ def _build_ingredient(
     return ing
 
 
+def _possible_ingredient(clause: str) -> Ingredient | None:
+    """Suggest one near-match after a measure, never silently correct the transcript."""
+    amounts = parse_explicit_quantities(clause)
+    if len(amounts) != 1:
+        return None
+    amount = amounts[0]
+    tokens = clause[amount.end :].strip().split()[:3]
+    candidates = {
+        (label, token)
+        for aliases, label in _INGREDIENT_ALIASES
+        for alias in aliases
+        for token in tokens
+        if len(alias) >= 3
+        and not alias.isascii()
+        and len(token) == len(alias)
+        and sum(a != b for a, b in zip(alias, token, strict=True)) == 1
+    }
+    if len(candidates) != 1:
+        return None
+    label, token = candidates.pop()
+    return Ingredient(
+        item=f"Possible {label}",
+        qty=amount.text,
+        quantity_text=amount.text,
+        quantity_kind=amount.kind,
+        note=f"Check the transcript word “{token}”.",
+        uncertainties=[Uncertainty(term="unclear ingredient", evidence=clause)],
+    )
+
+
 def extract_ingredients(segments: list[Segment]) -> list[Ingredient]:
     """Extract ingredients bound to the nearest quantity in the same or adjacent sentence."""
     found: dict[str, Ingredient] = {}
+    possible: dict[str, Ingredient] = {}
     for idx, seg in enumerate(segments):
-        clauses = re.split(r"[,.;?!।]+|\band\b|\baur\b|और", seg.text, flags=re.IGNORECASE)
+        clauses = re.split(
+            r"[,;?!।]+|(?<!\d)\.|\.(?!\d)|\band\b|\baur\b|और", seg.text, flags=re.IGNORECASE
+        )
         for clause in clauses:
-            lower = clause.lower()
-            for aliases, label in _INGREDIENT_ALIASES:
-                if label in found or not any(_contains_alias(lower, a) for a in aliases):
+            labels = ingredient_labels(clause)
+            if not labels and (suggestion := _possible_ingredient(clause)):
+                possible[suggestion.item.removeprefix("Possible ")] = suggestion
+            for label in labels:
+                if label in found and found[label].quantity_kind != "unspecified":
                     continue
-                found[label] = _build_ingredient(label, clause, segments, idx)
+                candidate = (
+                    _build_ingredient(label, clause, segments, idx)
+                    if len(labels) == 1
+                    else Ingredient(item=label, qty="not stated")
+                )
+                if label not in found or candidate.quantity_kind != "unspecified":
+                    found[label] = candidate
 
+    return _merge_suggestions(found, possible)
+
+
+def _merge_suggestions(
+    found: dict[str, Ingredient], possible: dict[str, Ingredient]
+) -> list[Ingredient]:
+    for label, suggestion in possible.items():
+        if label not in found:
+            found[label] = suggestion
+        elif found[label].quantity_kind == "unspecified":
+            found[label].note = f"Possible amount: {suggestion.qty}. {suggestion.note}"
+            found[label].uncertainties.extend(suggestion.uncertainties)
     if found:
         return list(found.values())
     return [
@@ -309,6 +399,13 @@ def extract_ingredients(segments: list[Segment]) -> list[Ingredient]:
     ]
 
 
+def _instruction(text: str) -> str:
+    """Simplify direct Hindi instructions without adding actions or quantities."""
+    cleaned = re.sub(r"^(?:अब |फिर |तो )+", "", text.strip())
+    cleaned = re.sub(r"^(.+?) लेकर$", r"\1 लें।", cleaned)
+    return re.sub(r"(डाल|मिला|पका|भून|मैश कर) (?:दो|लेंगे|लीजिए|लेना है)[।.]?$", r"\1 लें।", cleaned)
+
+
 def extract_tools(segments: list[Segment]) -> list[str]:
     """Extract cooking tools mentioned in the transcript (Roman or Devanagari)."""
     full_text = " ".join(s.text.lower() for s in segments)
@@ -317,7 +414,34 @@ def extract_tools(segments: list[Segment]) -> list[str]:
         for aliases, label in _TOOL_ALIASES
         if any(_contains_alias(full_text, a) for a in aliases)
     ]
-    return tools or ["kadhai"]
+    return tools
+
+
+def corroborate_ingredients(recipe: Recipe, events: list[VisualEvent]) -> None:
+    """Treat frame labels as suggestions, never measurements."""
+    seen: dict[str, set[float]] = {}
+    for e in events:
+        if e.confidence > 0:
+            for label in ingredient_labels(" ".join(e.ingredients_seen)):
+                seen.setdefault(label, set()).add(e.timestamp)
+    for item in recipe.ingredients:
+        labels = ingredient_labels(item.item)
+        if len(labels) != 1:
+            continue
+        times = seen.pop(labels[0], set())
+        if times:
+            item.note = " ".join(filter(None, [item.note, f"Also detected at {min(times):.1f}s."]))
+    for label, times in seen.items():
+        if len(times) >= 2:
+            evidence = f"Visual detections at {min(times):.1f}s and {max(times):.1f}s."
+            recipe.ingredients.append(
+                Ingredient(
+                    item="Possible " + label,
+                    qty="not stated",
+                    note="Verify in video. " + evidence,
+                    uncertainties=[Uncertainty(term="unclear ingredient", evidence=evidence)],
+                )
+            )
 
 
 class LocalAgentProvider:
@@ -328,7 +452,7 @@ class LocalAgentProvider:
     def synthesize_recipe(
         self,
         segments: list[Segment],
-        events: list[VisualEvent],  # noqa: ARG002 - satisfies AgentProvider; local mode ignores stub vision
+        events: list[VisualEvent],
         job_id: str,
         providers: dict[str, str],
     ) -> Recipe:
@@ -352,11 +476,22 @@ class LocalAgentProvider:
                 steps.append(
                     RecipeStep(
                         step_number=len(steps) + 1,
-                        instruction=seg.text,
+                        instruction=_instruction(seg.text) or seg.text,
                         spoken=seg.text,
                         start=seg.start,
                         end=seg.end,
-                        cues=extract_sensory_cues(seg.text),
+                        cues=list(
+                            dict.fromkeys(
+                                extract_sensory_cues(seg.text)
+                                + [
+                                    cue
+                                    for event in events
+                                    if event.confidence > 0
+                                    and seg.start <= event.timestamp < seg.end
+                                    for cue in event.cues
+                                ]
+                            )
+                        ),
                         uncertainties=_to_uncertainties(seg.text),
                     )
                 )
@@ -364,7 +499,9 @@ class LocalAgentProvider:
             notes = ["Generated with local rule-based agent; vague quantities preserved."]
             if intro:
                 notes.append(f"Intro omitted from steps ({len(intro)} sentence(s)).")
-            if providers.get("vision") == "local":
+            if providers.get("vision") in {"local", "local (stub)"} and not any(
+                e.confidence for e in events
+            ):
                 notes.append("No visual analysis (local mode); no visual evidence claimed.")
 
             draft = DraftRecipe(

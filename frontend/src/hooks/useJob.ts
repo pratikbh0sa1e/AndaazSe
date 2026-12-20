@@ -3,24 +3,24 @@ import { fetchJob } from "../api";
 import type { JobStatus } from "../types";
 
 export const POLL_INTERVAL_MS = 2000;
-export const MAX_POLL_DURATION_MS = 10 * 60 * 1000;
+export const SLOW_JOB_MS = 10 * 60 * 1000;
 
 interface UseJobResult {
   job: JobStatus | null;
   pollError: string | null;
-  isTimedOut: boolean;
+  isSlow: boolean;
   retryPolling: () => void;
 }
 
 export function useJob(jobId: string | null): UseJobResult {
   const [job, setJob] = useState<JobStatus | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
-  const [isTimedOut, setIsTimedOut] = useState(false);
+  const [isSlow, setIsSlow] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
 
   const retryPolling = useCallback(() => {
     setPollError(null);
-    setIsTimedOut(false);
+    setIsSlow(false);
     setRetryNonce((n) => n + 1);
   }, []);
 
@@ -28,7 +28,7 @@ export function useJob(jobId: string | null): UseJobResult {
     if (!jobId) {
       setJob(null);
       setPollError(null);
-      setIsTimedOut(false);
+      setIsSlow(false);
       return;
     }
 
@@ -36,28 +36,31 @@ export function useJob(jobId: string | null): UseJobResult {
     let timerId: number | undefined;
     const startedAt = Date.now();
 
+    let failures = 0;
     const poll = async () => {
-      if (Date.now() - startedAt > MAX_POLL_DURATION_MS) {
-        if (!cancelled) {
-          setIsTimedOut(true);
-          setPollError("Processing is taking longer than expected (10 min timeout).");
-        }
-        return;
-      }
-
+      const slow = Date.now() - startedAt > SLOW_JOB_MS;
+      setIsSlow(slow);
       try {
         const status = await fetchJob(jobId);
         if (cancelled) return;
+        failures = 0;
         setJob(status);
         setPollError(null);
         if (status.status !== "done" && status.status !== "failed") {
           timerId = window.setTimeout(() => {
             void poll();
-          }, POLL_INTERVAL_MS);
+          }, slow ? 10000 : POLL_INTERVAL_MS);
         }
       } catch (err) {
         if (cancelled) return;
-        setPollError(err instanceof Error ? err.message : "Failed to check job status.");
+        const message = err instanceof Error ? err.message : "Failed to check job status.";
+        if (++failures > 5) {
+          setPollError(message);
+          return;
+        }
+        const delay = Math.min(30000, POLL_INTERVAL_MS * 2 ** (failures - 1));
+        setPollError(`${message} Retrying in ${delay / 1000}s.`);
+        timerId = window.setTimeout(() => void poll(), delay);
       }
     };
 
@@ -71,5 +74,5 @@ export function useJob(jobId: string | null): UseJobResult {
     };
   }, [jobId, retryNonce]);
 
-  return { job, pollError, isTimedOut, retryPolling };
+  return { job: job?.job_id === jobId ? job : null, pollError, isSlow, retryPolling };
 }

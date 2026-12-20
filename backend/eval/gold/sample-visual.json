@@ -1,0 +1,18 @@
+{
+  "clip": "data/sample.mp4",
+  "notes": "Manually reviewed stills. Alternatives describe visible objects, not verified ingredient identities. Times are seconds from the original video. Do not score as spoken quantities.",
+  "frames": [
+    {"second": 15, "labels": ["carrot"]},
+    {"second": 21, "labels": ["carrot"]},
+    {"second": 27, "labels": ["knife", "cutting"]},
+    {"second": 33, "labels": ["carrot"]},
+    {"second": 39, "labels": ["pour", "milk", "white liquid"]},
+    {"second": 45, "labels": ["lid", "cooker"]},
+    {"second": 51, "labels": ["lid", "cooker"]},
+    {"second": 57, "labels": ["carrot"]},
+    {"second": 63, "labels": ["mash"]},
+    {"second": 81, "labels": ["paneer", "white cubes", "cheese"]},
+    {"second": 99, "labels": ["pestle", "mortar", "grind", "crush"]},
+    {"second": 117, "labels": ["nut", "almond", "cashew"]}
+  ]
+}

@@ -1,6 +1,7 @@
 {
   "clip": "backend/data/sample60.mp4",
   "notes": "Fill in ground-truth timestamps, ingredients, and vague terms spoken in sample60.mp4, then save as backend/eval/gold/sample60.json.",
+  "utensil_cues": [],
   "steps": [
     {
       "start": 17.3,

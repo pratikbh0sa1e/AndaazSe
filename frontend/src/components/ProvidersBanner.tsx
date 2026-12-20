@@ -34,6 +34,9 @@ export function ProvidersBanner({ providers }: ProvidersBannerProps) {
           </Badge>
         );
       })}
+      {providers.vision === "local (stub)" && (
+        <Badge variant="warn">No visual analysis</Badge>
+      )}
       {fallbackUsed && (
         <Badge variant="warn" className="font-semibold">
           <AlertTriangle className="h-3 w-3" aria-hidden="true" />

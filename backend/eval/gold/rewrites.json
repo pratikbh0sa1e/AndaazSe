@@ -1,0 +1,116 @@
+[
+  {
+    "speech": "एक किलो गाजर लेकर",
+    "English": "Take एक किलो carrots.",
+    "Hindi": "एक किलो गाजर लें।",
+    "Hinglish": "एक किलो gajar lo."
+  },
+  {
+    "speech": "इसे पीस लें।",
+    "English": "Grind it.",
+    "Hindi": "इसे पीस लें।",
+    "Hinglish": "Ise pees lo."
+  },
+  {
+    "speech": "डाल कर अच्छी तरह मिला लें।",
+    "English": "Add it and mix well.",
+    "Hindi": "इसे डालें और अच्छी तरह मिलाएँ।",
+    "Hinglish": "Ise daalo aur achhe se milao."
+  },
+  {
+    "speech": "2 cup दूध डालें",
+    "English": "Add 2 cup milk.",
+    "Hindi": "2 cup दूध डालें।",
+    "Hinglish": "2 cup doodh daalo."
+  },
+  {
+    "speech": "घी में भून लें।",
+    "English": "Roast in ghee.",
+    "Hindi": "घी में भून लें।",
+    "Hinglish": "Ghee mein bhun lo."
+  },
+  {
+    "speech": "गाजर को छील लें।",
+    "English": "Peel the carrots.",
+    "Hindi": "गाजर छील लें।",
+    "Hinglish": "Gajar chheel lo.",
+    "direct": true
+  },
+  {
+    "speech": "दूध उबाल लें।",
+    "English": "Boil the milk.",
+    "Hindi": "दूध उबाल लें।",
+    "Hinglish": "Doodh ubaal lo.",
+    "direct": true
+  },
+  {
+    "speech": "काजू भून लें।",
+    "English": "Roast the cashews.",
+    "Hindi": "काजू भून लें।",
+    "Hinglish": "Kaju bhun lo.",
+    "direct": true
+  },
+  {
+    "speech": "चीनी डालें।",
+    "English": "Add the sugar.",
+    "Hindi": "चीनी डालें।",
+    "Hinglish": "Cheeni daalo.",
+    "direct": true
+  },
+  {
+    "speech": "टमाटर काट लें।",
+    "English": "Cut the tomatoes.",
+    "Hindi": "टमाटर काट लें।",
+    "Hinglish": "Tamatar kaat lo.",
+    "direct": true
+  },
+  {
+    "speech": "अदरक पीस लें।",
+    "English": "Grind the ginger.",
+    "Hindi": "अदरक पीस लें।",
+    "Hinglish": "Adrak pees lo.",
+    "direct": true
+  },
+  {
+    "speech": "200 ग्राम पनीर डालें।",
+    "English": "Add 200 ग्राम paneer.",
+    "Hindi": "200 ग्राम पनीर डालें।",
+    "Hinglish": "200 ग्राम paneer daalo.",
+    "direct": true
+  },
+  {
+    "speech": "Namak daalo.",
+    "English": "Add the salt.",
+    "Hindi": "नमक डालें।",
+    "Hinglish": "Namak daalo.",
+    "direct": true
+  },
+  {
+    "speech": "Add 1 cup water.",
+    "English": "Add 1 cup water.",
+    "Hindi": "1 cup पानी डालें।",
+    "Hinglish": "1 cup pani daalo.",
+    "direct": true
+  },
+  {
+    "speech": "Peel the onions.",
+    "English": "Peel the onions.",
+    "Hindi": "प्याज छील लें।",
+    "Hinglish": "Pyaaz chheel lo.",
+    "direct": true
+  },
+  {
+    "speech": "Lehsun pees lo.",
+    "English": "Grind the garlic.",
+    "Hindi": "लहसुन पीस लें।",
+    "Hinglish": "Lehsun pees lo.",
+    "direct": true
+  },
+  {
+    "speech": "बादाम पीस लें।",
+    "English": "Grind the almonds.",
+    "Hindi": "बादाम पीस लें।",
+    "Hinglish": "Badam pees lo.",
+    "direct": true
+  }
+]

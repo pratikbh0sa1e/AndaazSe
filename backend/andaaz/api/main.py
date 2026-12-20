@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import re
+import secrets
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Literal
 
 from fastapi import BackgroundTasks, FastAPI, File, Request, Response, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from andaaz.api.jobs import JobRecord, JobStore
+from andaaz.api.jobs import JobCancelled, JobRecord, JobStore
 from andaaz.config import REPO_ROOT, Settings, load_settings
 from andaaz.errors import ConfigError, InputError, NotFoundError, ProviderError
 from andaaz.logging_conf import configure_logging, get_logger, stage_listener_context
@@ -117,10 +119,12 @@ def _run_job_in_background(
         job_context(job_id),
         stage_listener_context(lambda stage: store.set_stage(job_id, stage)),
     ):
-        store.set_running(job_id)
         try:
+            store.set_running(job_id)
             recipe = process_fn(video_path, out_dir, settings)
             store.set_done(job_id, recipe)
+        except JobCancelled:
+            return
         except Exception as exc:
             logger.error(
                 "api_job_failed",
@@ -173,7 +177,9 @@ def _register_process_routes(
             status="ok",
             providers={
                 "stt": cfg.stt_provider,
-                "vision": cfg.vision_provider,
+                "vision": "local (stub)"
+                if cfg.vision_provider == "local" and cfg.local_vision_mode == "stub"
+                else cfg.vision_provider,
                 "llm": cfg.llm_provider,
                 "storage": cfg.storage_provider,
                 "agent": cfg.agent_provider,
@@ -182,19 +188,38 @@ def _register_process_routes(
 
     @app.post("/api/process", response_model=ProcessResponse)
     async def start_process(
+        request: Request,
+        response: Response,
         background_tasks: BackgroundTasks,
+        language: Literal["English", "Hindi", "Hinglish"] | None = None,
         file: UploadFile = File(...),  # noqa: B008
     ) -> ProcessResponse:
         job_id = get_job_id() or new_job_id()
         video_path = await _save_validated_upload(file, job_id=job_id, settings=cfg)
-        store.create(job_id)
+        if language and cfg.agent_provider == "local" and cfg.llm_provider == "local":
+            settings = cfg.model_copy(
+                update={"recipe_language": language, "local_agent_mode": "ollama"}
+            )
+        else:
+            settings = cfg
+        token = secrets.token_urlsafe(32)
+        store.create(job_id, media_token=token)
+        response.set_cookie(
+            "andaaz_media",
+            token,
+            httponly=True,
+            samesite="strict",
+            secure=request.url.scheme == "https",
+            max_age=30 * 86400,
+            path=f"/api/jobs/{job_id}/source",
+        )
         background_tasks.add_task(
-            _run_job_in_background, job_id, video_path, cfg, store, pipeline_runner
+            _run_job_in_background, job_id, video_path, settings, store, pipeline_runner
         )
         return ProcessResponse(job_id=job_id)
 
 
-def _register_recipe_routes(app: FastAPI, cfg: Settings, store: JobStore) -> None:
+def _register_job_routes(app: FastAPI, store: JobStore) -> None:
     @app.get("/api/jobs/{job_id}", response_model=JobRecord)
     def get_job(job_id: str) -> JobRecord:
         rec = store.get(job_id)
@@ -202,13 +227,39 @@ def _register_recipe_routes(app: FastAPI, cfg: Settings, store: JobStore) -> Non
             raise NotFoundError(f"Job '{job_id}' was not found.")
         return rec
 
+    @app.post("/api/jobs/{job_id}/cancel", response_model=JobRecord)
+    def cancel_job(job_id: str) -> JobRecord:
+        store.cancel(job_id)
+        return get_job(job_id)
+
+
+def _register_source(app: FastAPI, cfg: Settings, store: JobStore) -> None:
+    @app.get("/api/jobs/{job_id}/source")
+    def get_source(job_id: str, request: Request) -> FileResponse:
+        token = request.cookies.get("andaaz_media", "")
+        if not re.fullmatch("[0-9a-f]{12}", job_id) or not store.can_stream(job_id, token):
+            raise NotFoundError("No source for this job.")
+        for suffix in ALLOWED_EXTENSIONS:
+            path = cfg.data_dir / "uploads" / (job_id + suffix)
+            if path.is_file() and not path.is_symlink():
+                return FileResponse(
+                    path,
+                    headers={
+                        "Cache-Control": "private, no-store",
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                )
+        raise NotFoundError("Source file unavailable.")
+
+
+def _register_recipe_routes(app: FastAPI, cfg: Settings, store: JobStore) -> None:
     @app.get("/api/recipes/{job_id}", response_model=Recipe)
     def get_recipe_json(job_id: str) -> Recipe:
         rec = store.get(job_id)
         if rec is not None and rec.recipe is not None:
             return rec.recipe
         json_path = cfg.out_dir / job_id / "recipe.json"
-        if json_path.exists():
+        if rec is None and json_path.exists():
             return Recipe.model_validate_json(json_path.read_text(encoding="utf-8"))
         if rec is None:
             raise NotFoundError(f"Recipe for job '{job_id}' was not found.")
@@ -217,9 +268,9 @@ def _register_recipe_routes(app: FastAPI, cfg: Settings, store: JobStore) -> Non
     @app.get("/api/recipes/{job_id}/html", response_class=HTMLResponse)
     def get_recipe_html(job_id: str) -> HTMLResponse:
         html_path = cfg.out_dir / job_id / "recipe.html"
-        if html_path.exists():
-            return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
         rec = store.get(job_id)
+        if rec is None and html_path.exists():
+            return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
         if rec is not None and rec.recipe is not None:
             return HTMLResponse(content=render_recipe_html(rec.recipe))
         raise NotFoundError(f"HTML recipe for job '{job_id}' was not found.")
@@ -233,7 +284,7 @@ def create_app(
     """Build and configure the FastAPI application."""
     cfg = settings or load_settings()
     configure_logging(cfg)
-    store = JobStore()
+    store = JobStore(cfg.data_dir / "jobs.sqlite3")
     pipeline_runner = process_fn or _default_process
 
     app = FastAPI(title="Andaaz Se API", version="0.1.0")
@@ -243,6 +294,8 @@ def create_app(
     _register_middleware(app)
     _register_error_handlers(app)
     _register_process_routes(app, cfg, store, pipeline_runner)
+    _register_job_routes(app, store)
+    _register_source(app, cfg, store)
     _register_recipe_routes(app, cfg, store)
 
     frontend_dist = dist_dir or (REPO_ROOT / "frontend" / "dist")

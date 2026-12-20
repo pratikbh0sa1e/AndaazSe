@@ -48,6 +48,9 @@ class VisualEvent(BaseModel):
 
     timestamp: float = Field(ge=0.0)
     description: str
+    utensils: list[str] = Field(default_factory=list)
+    portion_cue: str | None = None
+    confidence: float = Field(default=0.6, ge=0, le=1)
     frame_path: str | None = None
     ingredients_seen: list[str] = Field(default_factory=list)
     actions: list[str] = Field(default_factory=list)
