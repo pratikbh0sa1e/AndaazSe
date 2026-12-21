@@ -21,7 +21,7 @@
   Video (.mp4/.mov/.mkv/.webm)
      ├──► Audio (16kHz WAV, ffmpeg) ──► STTProvider (local: Whisper | aws: Transcribe) ──┐
      │                                                                                    ▼
-     └──► Frames (1/8s, <=1024px)   ──► VisionProvider (local: stub/Ollama | aws: Bedrock | gemini) ──► AgentProvider
+     └──► Frames (1/8s, <=1024px)   ──► VisionProvider (local: stub/Ollama | aws: Bedrock | gemini) ──► AgentProvider (local | strands: 3-stage LLM [bedrock | groq | gemini])
                                                                                           │
                                                                                           ▼
                                                                           repair_uncertainties() + Recipe
@@ -99,15 +99,19 @@ Place Caddy in front of `localhost:8000` with `request_body { max_size 200MB }` 
 | `VISION_PROVIDER` | `local` | `local` (stub or Ollama), `gemini`, or `aws` (Bedrock Converse) |
 | `LLM_PROVIDER` | `local` | `local`, `bedrock`, `groq`, or `gemini` |
 | `STORAGE_PROVIDER` | `local` | `local` (`DATA_DIR/storage`) or `s3` |
-| `AGENT_PROVIDER` | `local` | `local` (rule-based) or `strands` (Strands Agents SDK) |
+| `AGENT_PROVIDER` | `local` | `local` (rule-based), `strands` (Strands Agents SDK), or `gemini` |
 | `ALLOW_FALLBACK` | `false` | Fall back to `local` on AWS `ProviderError` |
 | `AWS_ACCESS_KEY_ID` | `""` | AWS access key (keep empty in `.env.example`) |
 | `AWS_SECRET_ACCESS_KEY` | `""` | AWS secret key (keep empty in `.env.example`) |
-| `AWS_DEFAULT_REGION` | `ap-south-1` | Region read by `boto3` |
-| `AWS_REGION` | `ap-south-1` | Region for STS, S3, Transcribe, Bedrock |
+| `AWS_DEFAULT_REGION` | `ap-south-1` | Region read by `boto3` (set to `ap-southeast-2` in live deployment) |
+| `AWS_REGION` | `ap-south-1` | Region for STS, S3, Transcribe, Bedrock (set to `ap-southeast-2` in live deployment) |
 | `ANDAAZ_BUCKET` | `""` | Private S3 bucket name |
-| `BEDROCK_LLM_MODEL_ID` | `""` | Verified Bedrock inference-profile/model ID |
-| `BEDROCK_VISION_MODEL_ID` | `""` | Verified Bedrock vision inference-profile/model ID |
+| `BEDROCK_LLM_MODEL_ID` | `apac.amazon.nova-pro-v1:0` | Bedrock inference-profile/model ID for recipe reasoning |
+| `BEDROCK_VISION_MODEL_ID` | `global.amazon.nova-2-lite-v1:0` | Bedrock vision inference-profile/model ID |
+| `GEMINI_API_KEY` | `""` | Google Gemini API key (when using `gemini` vision/LLM) |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model ID |
+| `GROQ_API_KEY` | `""` | Groq API key (when using `LLM_PROVIDER=groq`) |
+| `GROQ_MODEL` | `qwen/qwen3.8-27b` | Groq model ID |
 | `TRANSCRIBE_MODE` | `hi` | `hi` (`hi-IN`), `multi`, or `auto` |
 | `TRANSCRIBE_LANGUAGE_OPTIONS` | `hi-IN,en-IN` | Languages for `multi` / `auto` modes |
 | `WHISPER_MODEL` | `small` | Local faster-whisper model |
@@ -130,14 +134,14 @@ Place Caddy in front of `localhost:8000` with `request_body { max_size 200MB }` 
 | `LOG_FILE` | `./logs/andaaz.log` | Rotating JSON log file (5 MB x 3) |
 | `LOG_MAX_BYTES` | `5242880` | Max log file size before rotation |
 | `LOG_BACKUP_COUNT` | `3` | Rotated log backups retained |
-| `VISION_MAX_WORKERS` | `4` | Concurrent Bedrock vision worker threads |
+| `VISION_MAX_WORKERS` | `4` (`2` in `.env.example`) | Concurrent Bedrock vision worker threads |
 | `FRAME_INTERVAL_S` | `8` | Maximum gap between samples before the frame cap. Scene cuts can trigger earlier samples |
 | `MAX_FRAMES` | `40` | Maximum frames sampled per video |
 | `MAX_UPLOAD_MB` | `200` | Maximum multipart video upload size (MB) |
 | `RATE_LIMIT_ENABLED` | `false` | Enable per-IP upload rate limiting (`429` + `Retry-After`) |
 | `UPLOAD_RATE_LIMIT_PER_MIN` | `5` | Max uploads per client IP per minute when rate limiting is enabled |
-| `MAX_VIDEO_SECONDS` | `180` | Max video duration in seconds (`0` disables the duration cap) |
-| `MAX_CONCURRENT_JOBS` | `2` | Max concurrent pipeline jobs (`0` disables the semaphore) |
+| `MAX_VIDEO_SECONDS` | `0` | Max video duration in seconds (`0` disables the duration cap; e.g. `180` in production) |
+| `MAX_CONCURRENT_JOBS` | `2` | Max concurrent pipeline jobs (`1`–`16`) |
 
 ## Sample Structured Log Line & Tailing
 
@@ -210,9 +214,3 @@ The speech report includes load and inference time, process peak memory and tran
 - **Add a provider:** Implement the matching `Protocol` in [backend/andaaz/providers/base.py](backend/andaaz/providers/base.py), register it in [backend/andaaz/providers/factory.py](backend/andaaz/providers/factory.py), and update [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Add a vague term:** Add variants + canonical term to `VAGUE_PATTERNS` in [backend/andaaz/utils/vague.py](backend/andaaz/utils/vague.py) and add a test in [backend/tests/test_vague.py](backend/tests/test_vague.py).
 - **Add a pipeline stage:** Add a stage function in [backend/andaaz/pipeline.py](backend/andaaz/pipeline.py), add its literal name to `StageName` in [backend/andaaz/logging_conf.py](backend/andaaz/logging_conf.py), and update [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-## Commit Checklist
-
-- [ ] `cd backend; uv run andaaz-check` passes
-- [ ] `cd frontend; npm run check` passes
-- [ ] Did this change affect `docs/ARCHITECTURE.md`? (If yes, updated in the same commit)
