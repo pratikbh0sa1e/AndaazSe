@@ -2,7 +2,8 @@
 
 **Andaaz Se** turns a grandmother's (Dadi's) Hinglish cooking video into a beginner-friendly recipe (`recipe.json`, `recipe.html`, and a React UI) that **preserves vague quantities** (`"thoda sa"`, `"andaza se"`, `"chutki bhar"`) with explicit uncertainty badges instead of inventing gram or milliliter numbers.
 
-See the [progress tracker](docs/progress-tracker.md), [local benchmark results](docs/LOCAL_BENCHMARKS.md) and [architecture](docs/ARCHITECTURE.md).
+- **Live Demo:** https://andaazse.16-178-57-123.sslip.io/
+- **Docs:** [progress tracker](docs/progress-tracker.md) · [local benchmark results](docs/LOCAL_BENCHMARKS.md) · [architecture](docs/ARCHITECTURE.md)
 
 ## Screenshots
 
@@ -32,11 +33,12 @@ See the [progress tracker](docs/progress-tracker.md), [local benchmark results](
 ## Where AWS Fits
 
 - **Amazon S3 (`storage_s3.py`):** Privately stores extracted `audio.wav`, sampled `frames/*.jpg`, and `recipe.json` under `jobs/<job_id>/` with `tenacity` retries.
-- **Amazon Transcribe (`stt_aws.py`):** Transcribes Hinglish speech (`hi-IN` default, `multi`/`auto` optional) and groups word timestamps into `Segment`s.
-- **Amazon Bedrock (`vision_aws.py`):** Analyzes sampled frames concurrently via Bedrock `converse()` using Claude vision models.
-- **Strands Agents SDK (`agent_strands.py`):** Orchestrates `BedrockModel` + `get_transcript`, `get_visual`, and `flag_uncertainty` tools to produce a structured `Recipe`.
+- **Amazon Bedrock (`vision_aws.py`):** Analyzes sampled cooking keyframes concurrently via Bedrock `converse()` (e.g., `global.amazon.nova-2-lite-v1:0`).
+- **Strands Agents SDK (`agent_strands.py`, `agent_stages.py`):** Orchestrates a 3-stage grounded pipeline (`normalization` -> `segmentation` -> `synthesis`) using `BedrockModel` (e.g., `apac.amazon.nova-pro-v1:0`), `@tool` frame inspection (`get_visual`), and Pydantic validation retries.
+- **Amazon Transcribe (`stt_aws.py`):** Transcribes Hinglish speech (`hi-IN` default, `multi`/`auto` optional) and groups word timestamps into `Segment`s. *(If your AWS account restricts Transcribe via SCP, use `STT_PROVIDER=local` with `faster-whisper`.)*
+- **Amazon EC2:** Hosts the containerized application in `ap-southeast-2` behind Caddy with automatic Let's Encrypt HTTPS.
 
-*(AWS paths are implemented and unit-tested with stubs/fixtures, and are currently gated behind `--i-want-aws` / explicit provider env vars; see [docs/AWS_SWITCH.md](docs/AWS_SWITCH.md).)*
+*(See [docs/AWS_SWITCH.md](docs/AWS_SWITCH.md) for IAM policies and setup.)*
 
 ## Run Locally (Windows PowerShell)
 
@@ -75,13 +77,27 @@ uv run andaaz-demo-aws
 uv run andaaz-evidence <job_id>
 ```
 
+### 4. Docker Deployment (EC2 + Caddy)
+
+Build and run the multi-stage container (Node 22 frontend build + Python 3.11 `uv` backend):
+
+```bash
+docker build -t andaaz-se .
+docker run -d --name andaaz --restart unless-stopped \
+  --env-file /etc/andaaz/.env \
+  -v andaaz-state:/var/lib/andaaz \
+  -p 127.0.0.1:8000:8000 andaaz-se
+```
+
+Place Caddy in front of `localhost:8000` with `request_body { max_size 200MB }` for automatic HTTPS.
+
 ## Environment Variables
 
 | Variable | Default | Description |
 |---|---|---|
 | `STT_PROVIDER` | `local` | `local` (faster-whisper) or `aws` (Amazon Transcribe) |
-| `VISION_PROVIDER` | `local` | `local` (stub or Ollama), `gemini` or `aws` (Bedrock Claude) |
-| `LLM_PROVIDER` | `local` | `local` or `bedrock` |
+| `VISION_PROVIDER` | `local` | `local` (stub or Ollama), `gemini`, or `aws` (Bedrock Converse) |
+| `LLM_PROVIDER` | `local` | `local`, `bedrock`, `groq`, or `gemini` |
 | `STORAGE_PROVIDER` | `local` | `local` (`DATA_DIR/storage`) or `s3` |
 | `AGENT_PROVIDER` | `local` | `local` (rule-based) or `strands` (Strands Agents SDK) |
 | `ALLOW_FALLBACK` | `false` | Fall back to `local` on AWS `ProviderError` |
@@ -118,6 +134,10 @@ uv run andaaz-evidence <job_id>
 | `FRAME_INTERVAL_S` | `8` | Maximum gap between samples before the frame cap. Scene cuts can trigger earlier samples |
 | `MAX_FRAMES` | `40` | Maximum frames sampled per video |
 | `MAX_UPLOAD_MB` | `200` | Maximum multipart video upload size (MB) |
+| `RATE_LIMIT_ENABLED` | `false` | Enable per-IP upload rate limiting (`429` + `Retry-After`) |
+| `UPLOAD_RATE_LIMIT_PER_MIN` | `5` | Max uploads per client IP per minute when rate limiting is enabled |
+| `MAX_VIDEO_SECONDS` | `180` | Max video duration in seconds (`0` disables the duration cap) |
+| `MAX_CONCURRENT_JOBS` | `2` | Max concurrent pipeline jobs (`0` disables the semaphore) |
 
 ## Sample Structured Log Line & Tailing
 
@@ -183,7 +203,7 @@ The speech report includes load and inference time, process peak memory and tran
 - **Vague quantities are preserved, not resolved, by design:** `"thoda sa"` or `"andaza se"` never becomes a gram/ml number unless visual evidence supports an estimate in `Uncertainty.interpretation` (`confidence <= medium`).
 - **Local vision** defaults to a zero-confidence stub. Ollama needs an installed image-capable model. A failed request falls back to the stub for the entire job. Review the final provider label.
 - **Recipe quality** depends on speech clarity. Review warnings identify low-confidence steps, implausible timings and unmatched quantities. A completed job can still omit ingredients or contain transcription errors.
-- **Live AWS execution is currently unverified:** Wait for AWS credentials, S3 bucket, and Bedrock model access to run `uv run andaaz-preflight --i-want-aws`.
+- **AWS Transcribe on Free-Tier / SCP-restricted accounts:** Accounts with an Organization SCP blocking `transcribe:StartTranscriptionJob` should keep `STT_PROVIDER=local` (`faster-whisper`) while running `VISION_PROVIDER=aws`, `LLM_PROVIDER=bedrock`, `STORAGE_PROVIDER=s3`, and `AGENT_PROVIDER=strands`.
 
 ## How to Extend
 
